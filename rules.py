@@ -224,19 +224,35 @@ def refund(face: int, balance: int | None = None) -> dict:
             "text": f"현금으로 받으면 {rate}%인 {bal * rate // 100:,}원이에요. 적립금 제도가 있으면 적립금으로 100%인 {bal:,}원을 받아요"}
 
 
-def _areas_for(day: date, events: list[dict], home: str | None, work: str | None, base: date) -> list[tuple[str, str]]:
-    """그날 갈 동네 후보(근거 붙임): 일정 장소 → 장소 없는 일정이면 회사·집 동네."""
+def _time_of(e: dict) -> str | None:
+    """일정 시각 「HH:MM」: time 칸, 없으면 date 가 날짜시각이면 그 시각(한국 시각)."""
+    tm = str(e.get("time") or "").strip()
+    if re.match(r"^\d{1,2}:\d{2}$", tm):
+        h, m = tm.split(":")
+        return f"{int(h):02d}:{int(m):02d}"
+    ds = str(e.get("date") or "")
+    if "T" in ds:
+        dt = datetime.fromisoformat(ds.replace("Z", "+00:00"))
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(KST)
+        if (dt.hour, dt.minute) != (0, 0):
+            return f"{dt.hour:02d}:{dt.minute:02d}"
+    return None
+
+
+def _areas_for(day: date, events: list[dict], home: str | None, work: str | None, base: date) -> list[tuple[str, str, str | None]]:
+    """그날 갈 동네 후보(근거와 일정 시각 붙임): 일정 장소 → 장소 없는 일정이면 회사·집 동네."""
     out = []
     todays = [e for e in events if e.get("date") and _d(e["date"], base) == day]
     for e in todays:
         if e.get("place"):
-            out.append((e["place"], f"{e.get('title', '일정')} 장소"))
+            out.append((e["place"], f"{e.get('title', '일정')} 장소", _time_of(e)))
     if todays and not any(e.get("place") for e in todays):
         t0 = todays[0].get("title") or "그날"
         if work:
-            out.append((work, f"{t0} 일정에 장소가 없어 회사 동네"))
+            out.append((work, f"{t0} 일정에 장소가 없어 회사 동네", None))
         if home:
-            out.append((home, f"{t0} 일정에 장소가 없어 집 동네"))
+            out.append((home, f"{t0} 일정에 장소가 없어 집 동네", None))
     return out
 
 
@@ -318,27 +334,27 @@ def plan_gift(g: dict, today: str, events: list[dict], home: str | None = None, 
     cands = []
     day = t
     while day <= exp:
-        for area, why in _areas_for(day, events, home, work, t):
-            cands.append((day, area, why, False))
+        for area, why, tm in _areas_for(day, events, home, work, t):
+            cands.append((day, area, why, False, tm))
         day += timedelta(days=1)
     for area, why in ((work, "회사 동네"), (home, "집 동네")):
         if area:
-            cands.append((exp, area, why, True))
+            cands.append((exp, area, why, True, None))
     if not cands:
         return {**base, "plan": "동네 필요", "rule": "-",
                 "text": "만료 전 일정에 장소가 없고 집·회사 동네도 몰라요. " + ASK_AREA}
-    unknown = list(dict.fromkeys(f"{a} {brand}" for _, a, _, _ in cands if f"{a} {brand}" not in stores))
+    unknown = list(dict.fromkeys(f"{a} {brand}" for _, a, _, _, _ in cands if f"{a} {brand}" not in stores))
     if unknown:  # 앞 후보부터 판단하려면 검색 결과가 다 있어야 함(두 단계, 같은 입력엔 같은 답)
-        areas = {f"{a} {brand}": a for _, a, _, _ in cands}
+        areas = {f"{a} {brand}": a for _, a, _, _, _ in cands}
         return {**base, "plan": "검색 필요", "rule": "-", "search": unknown,
                 "search_pairs": [[w, areas[w], canonical(brand)] for w in unknown],
                 "text": "카카오맵에서 이 동네에 매장이 있는지 먼저 찾아 주세요: " + ", ".join(unknown) + ". " + ASK_STORE}
-    for day, area, why, fallback in cands:
+    for day, area, why, fallback, tm in cands:
         if _has_store(stores.get(f"{area} {brand}"), brand):
             left = _left(dday) if day == t else (
                 "그날이 만료일이에요" if day == exp else f"오늘 기준 만료까지 {dday}일 남았어요")
             if fallback:
-                head = (f"만료 전 일정이 있는 동네에는 {brand} 매장이 없어요. " if any(not fb for *_, fb in cands)
+                head = (f"만료 전 일정이 있는 동네에는 {brand} 매장이 없어요. " if any(not c[3] for c in cands)
                         else "만료 전 일정에 갈 동네가 없어요. ")
                 text = head + f"{why}인 {area}의 {brand}에서 {exp.month}월 {exp.day}일 만료일까지 쓰세요"
                 content = f"{area} {brand}에서 {lab} 쓰기"
@@ -349,7 +365,14 @@ def plan_gift(g: dict, today: str, events: list[dict], home: str | None = None, 
                 text = f"{day.month}월 {day.day}일 {why}인 {area}의 {brand}에서 쓰세요. {left}"
                 content = f"{area} 가는 길 {lab} 쓰기"
             task = {"content": content, "due": day.isoformat(), "place": area}
-            out = {**base, "plan": "쓰기", "rule": "짝짓기", "date": day.isoformat(), "area": area, "why": why,
+            if tm:   # 일정 30분 전 알림 일정(그 시각에 그 동네 매장에서 쓰도록, 휴대폰 캘린더 알림이 「지나갈 때 알림」을 대신함)
+                h, m = map(int, tm.split(":"))
+                st = h * 60 + m - 30
+                if st >= 0:
+                    task["time"] = f"{st // 60:02d}:{st % 60:02d}"
+                    task["end"] = tm
+                    text += f". {task['time']}에 맞춘 알림 일정을 만들 수 있어요"
+            out = {**base, "plan": "쓰기", "rule": "짝짓기", "date": day.isoformat(), "area": area, "why": why, "time": tm,
                    "map_link": map_link(area, brand), "text": text, "task": task}
             card = _card_for(stores, f"{area} {brand}", brand)
             if card:

@@ -4,7 +4,7 @@
     python -I server.py --host 0.0.0.0 --port 8080
     python -I server.py --listing             # 등록용 이름·설명·시작 문장 출력
 
-도구 일곱은 판정·계산·안내만 한다. 쿠폰과 일정은 사용자가 말한 것을 받고, 매장 확인은 카카오 로컬 키워드 검색
+도구 열하나는 판정·계산·안내만 한다(12-05 기프티콘을 받은 뒤의 순서로 넓힘: 캘린더 쿠폰함·쿠폰 코스·안 쓸 때 비교·매장 대처). 쿠폰과 일정은 사용자가 말한 것을 받고, 매장 확인은 카카오 로컬 키워드 검색
 (KAKAO_REST_API_KEY 가 있을 때)으로 서버가 직접 한다(동네 자리 둘레 1km, 가까운 순). 할 일은 캘린더 「일정 추가」 링크로
 돌려주고 대신 등록하지 않는다. 키가 있으면 에이전트가 넣은 장소 목록은 쓰지 않고(지어낸 매장 막기) 사용자가 말한 있음/없음만 둔다.
 2026-12-04 Be My Agent 빌더에 카카오 공식 MCP(선물하기·톡캘린더·카카오맵)가 없어 선물함 조회·할 일 등록 입력을 뺐다.
@@ -20,11 +20,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import guide  # noqa: E402
 import kakao_local  # noqa: E402
+import life  # noqa: E402
 import rules  # noqa: E402
 
 PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"]
 NAME = "가는 길 쿠폰"
-SERVER_INFO = {"name": "gift-on-the-way", "title": NAME, "version": "0.6.0"}
+SERVER_INFO = {"name": "gift-on-the-way", "title": NAME, "version": "0.7.0"}
 DESCRIPTION = (
     "선물함 쿠폰을 보면서 「이번 주에 갈 일 있겠지」 하다가 날짜를 넘긴 적 있나요? "
     "만료 30일 전부터 알림이 오지만 쓸 날과 장소는 여전히 내가 정해야 하죠. "
@@ -49,6 +50,8 @@ INSTRUCTIONS = (
     "매장이 있는지는 서버가 카카오 로컬 검색으로 직접 확인합니다. "
     "할 일은 MakeTodoLinks 로 캘린더 추가 링크를 만들어 보여 주고 대신 등록하지 않습니다. "
     "가까운 매장과 걸어서 몇 분인지는 FindNearbyStores 로 찾고 지도·길찾기 링크를 함께 보여 줍니다. "
+    "받은 쿠폰 정리와 만료 알림은 OrganizeGifts, 여러 장을 한 번에 쓰는 코스는 PlanCouponCourse, 안 쓸 쿠폰은 CompareKeepOrRefund, "
+    "매장에서 거절당하면 HelpAtCounter 를 씁니다. "
     "연장·환불은 본인 확인이 필요해 대신 처리하지 않고 GuideExtendOrRefund 로 순서만 안내합니다."
 )
 P = f"[{NAME}] "
@@ -119,6 +122,7 @@ TOOLS = [
                 "events": {"type": "array", "items": {
                     "type": "object",
                     "properties": {"date": {"type": "string", "description": "일정 시작 날짜 또는 날짜시각"},
+                                   "time": {"type": "string", "description": "일정 시작 시각 HH:MM(말했을 때만). 있으면 30분 전 알림 일정을 만듦"},
                                    "title": {"type": "string"},
                                    "place": {"type": "string", "description": "일정 장소(동네·역·건물)"}},
                     "required": ["date"]}},
@@ -260,6 +264,97 @@ TOOLS = [
         "annotations": {"readOnlyHint": True, "idempotentHint": True, "openWorldHint": True},
     },
     {
+        "name": "OrganizeGifts",
+        "title": "캘린더 쿠폰함",
+        "description": P + (
+            "받은 쿠폰을 만료가 가까운 순서로 정리하고, 쿠폰마다 만료 7일 전 알림 일정 링크(구글 캘린더)를 만듭니다. "
+            "링크를 저장하면 내 캘린더가 쿠폰함이 되어 잊지 않게 알려 줍니다. 이미 지난 쿠폰은 돌려받을 금액을 냅니다.\n\n"
+            "# 언제 호출\n"
+            "- \"기프티콘 정리해 줘\", \"받은 쿠폰 잊지 않게 해 줘\", 선물함 캡처나 기프티콘 사진을 여러 장 올렸을 때\n\n"
+            "# 호출하지 않음\n"
+            "- 쓸 날과 동네를 정하는 일은 PlanGiftUse, 지금 동네에서 쓸 쿠폰은 GiftsUsableHere\n\n"
+            "# 입력\n"
+            "- gifts: 사용자가 말하거나 사진에서 읽은 쿠폰(브랜드·상품명·유효기간·금액). 바코드와 쿠폰 번호는 넣지 않음\n\n"
+            "# 결과\n"
+            "- text 를 그대로 보여 주고 rows 마다 calendar_link 를 함께 보여 줌. 저장은 사용자가 링크에서 누름"
+        ),
+        "inputSchema": {"type": "object",
+                        "properties": {"today": _TODAY, "gifts": {"type": "array", "items": _GIFT}},
+                        "required": ["today", "gifts"]},
+        "annotations": _RO,
+    },
+    {
+        "name": "PlanCouponCourse",
+        "title": "쿠폰 코스",
+        "description": P + (
+            "쿠폰 여러 장을 한 동네에서 한 번에 쓰는 코스를 짭니다. 식사 → 카페 → 디저트 → 편의점 순서로, "
+            "앞 매장에서 가장 가까운 매장을 골라 잇고 걸어서 몇 분, 시작 시각을 주면 도착 시각, 카카오맵 경유 도보 길찾기 링크 하나를 냅니다.\n\n"
+            "# 언제 호출\n"
+            "- \"홍대에서 쿠폰 다 쓰는 데이트 코스 짜 줘\", \"성수에서 오후에 쿠폰 몰아서 쓰고 싶어\"\n\n"
+            "# 호출하지 않음\n"
+            "- 쿠폰이 한 장이면 FindNearbyStores, 날짜를 정하는 일은 PlanGiftUse\n\n"
+            "# 입력\n"
+            "1. here: 사용자가 말한 동네·역\n"
+            "2. gifts: 쓸 쿠폰(브랜드·유효기간 필수)\n"
+            "3. start: 시작 시각 HH:MM(말했을 때만)\n\n"
+            "# 결과\n"
+            "- text 를 그대로 보여 주고 route_link(전체 길찾기)와 stops 마다 store.map_link·route_link 를 함께 보여 줌\n"
+            "- 걷는 시간은 어림값이라는 note 를 전함"
+        ),
+        "inputSchema": {"type": "object",
+                        "properties": {"today": _TODAY, "here": {"type": "string", "description": "출발 동네·역. 예: 홍대입구역"},
+                                       "gifts": {"type": "array", "items": _GIFT},
+                                       "start": {"type": "string", "description": "시작 시각 HH:MM"}},
+                        "required": ["today", "here", "gifts"]},
+        "annotations": {"readOnlyHint": True, "idempotentHint": True, "openWorldHint": True},
+    },
+    {
+        "name": "CompareKeepOrRefund",
+        "title": "안 쓸 때 쓰기·연장·환불 비교",
+        "description": P + (
+            "안 쓸 것 같은 쿠폰이나 남은 잔액을 어떻게 하면 가장 덜 손해인지 원 단위로 비교합니다. "
+            "구매 7일 안 전액 환불, 금액권을 조금 더 쓰면 수수료 없이 잔액을 돌려받는 문턱(60%, 1만 원 이하 80%), "
+            "교환권 현금 90%와 포인트 100%, 만료 뒤 반환 금액, 연장 버튼이 열리는 날을 함께 냅니다.\n\n"
+            "# 언제 호출\n"
+            "- \"이 쿠폰 안 쓸 것 같은데 어떻게 해?\", \"금액권 잔액 남았는데 환불하는 게 나아?\", \"연장할까 환불할까?\"\n\n"
+            "# 호출하지 않음\n"
+            "- 신청하는 순서만 물으면 GuideExtendOrRefund, 만료 뒤 금액만 물으면 CalcExpiredGiftRefund\n\n"
+            "# 입력\n"
+            "- amount_type: 금액권(얼마짜리 상품권) 또는 교환권(메뉴 하나). price·balance·expires·purchased·kind 는 아는 것만\n\n"
+            "# 결과\n"
+            "- text 를 그대로 보여 줌. 발행사 약관이 먼저라는 note 를 전함"
+        ),
+        "inputSchema": {"type": "object",
+                        "properties": {"today": _TODAY,
+                                       "amount_type": {"type": "string", "enum": ["금액권", "교환권"]},
+                                       "price": {"type": "integer", "description": "상품권 금액(원)"},
+                                       "balance": {"type": "integer", "description": "금액권 남은 잔액(원)"},
+                                       "expires": {"type": "string", "description": "유효기간 마지막 날(모르면 넣지 않음)"},
+                                       "purchased": {"type": "string", "description": "구매일(모르면 넣지 않음)"},
+                                       "self_bought": {"type": "boolean", "description": "직접 산 쿠폰이면 true, 선물로 받았으면 false"},
+                                       "kind": _GIFT["properties"]["kind"]},
+                        "required": ["today"]},
+        "annotations": _RO,
+    },
+    {
+        "name": "HelpAtCounter",
+        "title": "매장에서 쿠폰을 거절당했을 때",
+        "description": P + (
+            "매장에서 쿠폰 사용을 거절당하거나 추가 요금을 요구받았을 때 표준약관 조문 원문, 매장에 정중하게 할 말, 그래도 안 될 때의 다음 행동을 돌려줍니다.\n\n"
+            "# 언제 호출\n"
+            "- \"할인 중이라 쿠폰 안 된대\", \"가격 올라서 차액 내래\", \"품절이래\", \"잔액이 사라졌어\", \"현금영수증 안 해 준대\", "
+            "\"이 매장은 안 된대\", \"추가 요금 내래\"\n\n"
+            "# 호출하지 않음\n"
+            "- 환불 금액·신청 순서는 CompareKeepOrRefund·GuideExtendOrRefund\n\n"
+            "# 결과\n"
+            "- text 를 그대로 보여 주고 law 를 따옴표로 인용. 쿠폰 화면 유의사항이 먼저라는 note 를 전함. 「이 매장 안 됨」이면 FindNearbyStores 로 다른 매장을 찾아 줄 수 있음"
+        ),
+        "inputSchema": {"type": "object",
+                        "properties": {"situation": {"type": "string", "enum": list(life.COUNTER)}},
+                        "required": ["situation"]},
+        "annotations": _RO,
+    },
+    {
         "name": "MakeTodoLinks",
         "title": "할 일 목록과 캘린더 추가 링크",
         "description": P + (
@@ -277,6 +372,8 @@ TOOLS = [
             "properties": {"tasks": {"type": "array", "items": {
                 "type": "object",
                 "properties": {"content": {"type": "string"}, "due": {"type": "string", "description": "날짜(YYYY-MM-DD)"},
+                               "time": {"type": "string", "description": "task 에 있으면 그대로(시작 시각 HH:MM)"},
+                               "end": {"type": "string", "description": "task 에 있으면 그대로(끝 시각 HH:MM)"},
                                "place": {"type": "string", "description": "task 에 있으면 그대로(캘린더 장소 칸)"},
                                "link": {"type": "string", "description": "task 에 있으면 그대로(길찾기 링크, 캘린더 설명 칸)"}},
                 "required": ["content", "due"]},
@@ -302,7 +399,8 @@ def _need(args: dict, *keys):
                     "face": "상품권 금액(원)을 넣어 주세요",
                     "expires": "쿠폰 유효기간 마지막 날을 넣어 주세요",
                     "tasks": "PlanGiftUse 결과의 task 를 넣어 주세요",
-                    "brands": "찾을 브랜드 이름을 넣어 주세요"}.get(k, "")
+                    "brands": "찾을 브랜드 이름을 넣어 주세요",
+                    "situation": "매장에서 무슨 말을 들었는지 골라 주세요: " + ", ".join(life.COUNTER)}.get(k, "")
             raise ToolError(f"{k} 가 없어요. {hint}".strip())
 
 
@@ -351,6 +449,33 @@ def _nearby(here: str, brands, limit=None) -> dict:
     return out
 
 
+def _course(here: str, gifts, today: str, start=None) -> dict:
+    """쿠폰 코스: 동네 자리와 브랜드마다 둘레 2km 매장(가까운 순)을 찾아 life.course 로 잇는다. 키가 없으면 순서와 지도 검색 링크만."""
+    if not isinstance(gifts, list) or not gifts:
+        raise ToolError("gifts 가 없어요. 코스로 엮을 쿠폰의 브랜드와 유효기간을 넣어 주세요")
+    if not kakao_local.enabled():
+        t = rules._d(today)
+        live = [g for g in gifts if (g.get("brand") or "").strip() and not rules.app_use(g) and rules._d(g["expires"], t) >= t]
+        live.sort(key=lambda g: (life.STEP.index(life.step_of(g["brand"])), rules._d(g["expires"], t)))
+        return {"plan": "순서만", "here": here, "order": [life.step_of(g["brand"]) + " " + rules.label(g["brand"], g.get("name")) for g in live],
+                "map_links": {g["brand"]: rules.map_link(here, g["brand"]) for g in live},
+                "text": "지금은 매장을 직접 찾을 수 없어 순서만 정했어요: " + " → ".join(
+                    life.step_of(g["brand"]) + " " + rules.label(g["brand"], g.get("name")) for g in live)}
+    c = kakao_local.center(here)
+    if c is None:
+        raise ToolError("지금은 지도를 찾지 못했어요. 잠시 뒤 다시 물어 주세요")
+    stores = {}
+    if c:
+        brands = list(dict.fromkeys(g["brand"].strip() for g in gifts if (g.get("brand") or "").strip()))
+        from concurrent.futures import ThreadPoolExecutor
+        def one(b):
+            return b, kakao_local.search(rules.canonical(b), x=c["x"], y=c["y"], radius=kakao_local.NEAR_RADIUS, sort="distance")
+        with ThreadPoolExecutor(max_workers=min(4, len(brands) or 1)) as ex:
+            for b, docs in ex.map(one, brands):
+                stores[b] = docs or []
+    return life.course(gifts, today, here, c, stores, start)
+
+
 def call_tool(name: str, args: dict) -> dict:
     args = args or {}
     try:
@@ -382,6 +507,19 @@ def call_tool(name: str, args: dict) -> dict:
         if name == "FindNearbyStores":
             _need(args, "here", "brands")
             return _nearby(str(args["here"]).strip(), args["brands"], args.get("limit"))
+        if name == "OrganizeGifts":
+            _need(args, "today", "gifts")
+            return life.organize(args["gifts"], args["today"])
+        if name == "PlanCouponCourse":
+            _need(args, "today", "here", "gifts")
+            return _course(str(args["here"]).strip(), args["gifts"], args["today"], args.get("start"))
+        if name == "CompareKeepOrRefund":
+            _need(args, "today")
+            return life.keep_or_refund(args["today"], args.get("expires"), args.get("price"), args.get("balance"),
+                                       args.get("purchased"), args.get("kind"), args.get("amount_type"), args.get("self_bought"))
+        if name == "HelpAtCounter":
+            _need(args, "situation")
+            return life.counter(args["situation"])
         if name == "MakeTodoLinks":
             _need(args, "tasks")
             return guide.todo_links(args["tasks"])

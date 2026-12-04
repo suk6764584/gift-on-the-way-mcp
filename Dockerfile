@@ -2,6 +2,6 @@
 # 빌더 등록 창: 컨테이너 포트 8000, 시크릿 KAKAO_REST_API_KEY(없으면 매장 검색을 에이전트에게 넘김)
 FROM python:3.12-slim
 WORKDIR /app
-COPY server.py rules.py guide.py kakao_local.py ./
+COPY server.py rules.py guide.py kakao_local.py life.py ./
 EXPOSE 8000
 CMD ["python", "-I", "server.py", "--host", "0.0.0.0", "--port", "8000"]

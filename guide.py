@@ -210,12 +210,25 @@ def todo_links(tasks: list[dict]) -> dict:
         details = "가는 길 쿠폰이 만든 할 일이에요. 저장을 눌러야 캘린더에 들어가요."
         if tk.get("link"):
             details += f" 길찾기: {tk['link']}"
-        p = {"action": "TEMPLATE", "text": content, "dates": f"{d:%Y%m%d}/{nxt:%Y%m%d}", "details": details}
+        tm, end = str(tk.get("time") or "").strip(), str(tk.get("end") or "").strip()
+        if tm:   # 시각이 있으면 그 시각 일정(휴대폰 캘린더 알림이 뜸). 끝 시각이 없으면 30분
+            h, m = map(int, tm.split(":"))
+            if end:
+                eh, em = map(int, end.split(":"))
+            else:
+                eh, em = divmod(h * 60 + m + 30, 60)
+            dates = f"{d:%Y%m%d}T{h:02d}{m:02d}00/{d:%Y%m%d}T{eh:02d}{em:02d}00"
+        else:
+            dates = f"{d:%Y%m%d}/{nxt:%Y%m%d}"
+        p = {"action": "TEMPLATE", "text": content, "dates": dates, "details": details}
+        if tm:
+            p["ctz"] = "Asia/Seoul"
         if tk.get("place"):
             p["location"] = str(tk["place"]).strip()
-        items.append({"content": content, "due": d.isoformat(),
+        items.append({"content": content, "due": d.isoformat(), "time": tm or None,
                       "calendar_link": "https://calendar.google.com/calendar/render?" + urlencode(p, safe="/")})
-    lines = [f"{d.month}월 {d.day}일 {it['content']}" for it, d in ((it, rules._d(it["due"])) for it in items)]
+    lines = [f"{d.month}월 {d.day}일 {(it['time'] + ' ') if it.get('time') else ''}{it['content']}"
+             for it, d in ((it, rules._d(it["due"])) for it in items)]
     return {"todos": items, "count": len(items),
             "text": f"할 일 {len(items)}개예요. " + ". ".join(lines) + ".",
             "note": "링크를 누르면 캘린더의 일정 추가 화면이 열려요. 저장은 직접 눌러야 등록돼요"}

@@ -5,11 +5,12 @@
 
 - MCP Streamable HTTP, 파이썬 표준 라이브러리만 씁니다.
 - 받은 쿠폰과 일정은 저장하지 않습니다.
-- 도구 7개: PlanGiftUse, GiftsUsableHere, CalcExpiredGiftRefund, GuideExtendOrRefund, GetGiftRule, FindNearbyStores, MakeTodoLinks
+- 도구 11개: PlanGiftUse, GiftsUsableHere, CalcExpiredGiftRefund, GuideExtendOrRefund, GetGiftRule, FindNearbyStores, OrganizeGifts(캘린더 쿠폰함), PlanCouponCourse(쿠폰 코스), CompareKeepOrRefund(안 쓸 때 비교), HelpAtCounter(매장에서 거절당했을 때), MakeTodoLinks
 - 카카오 로컬 검색으로 찾은 매장마다 주소, 카카오맵 지도 링크와 길찾기 링크, 거리와 걸어서 몇 분을 붙입니다.
 - 연도를 말하지 않은 날짜(「12월 10일」)는 기준 날짜로 연도를 채웁니다.
 - 배민처럼 앱에서 쓰는 쿠폰은 동네를 고르지 않고, 지금 동네를 물으면 만료된 쿠폰의 반환 안내도 함께 알립니다.
 - 상품명을 몰라도 브랜드와 유효기간만으로 판정하고, 유효기간 날짜를 몰라도 연장·환불 순서를 안내합니다.
+- 기프티콘을 받은 뒤의 순서마다: 만료 7일 전 알림 일정으로 캘린더를 쿠폰함처럼(받음), 매장에서 할인 중·가격 인상 차액·품절로 거절당하면 표준약관 조문과 할 말(바로 씀), 여러 장을 식사→카페→디저트 코스로 잇고 일정 30분 전 알림 일정(나중에 씀), 금액권 60% 문턱·현금 90%·포인트 100%를 원 단위로 비교(안 씀).
 - 표준약관 적용 밖인 쿠폰(전액 무상 제공, 운송, 통신, 특정 관람권, 제3조 ①)은 비율을 말하지 않고 발행사 약관을 안내합니다.
 
 ## 실행
