@@ -4,8 +4,9 @@
     python -I server.py --host 0.0.0.0 --port 8080
     python -I server.py --listing             # 등록용 이름·설명·시작 문장 출력
 
-도구 여섯은 판정·계산·안내만 한다. 쿠폰과 일정은 사용자가 말한 것을 받고, 매장 확인은 카카오 로컬 키워드 검색
-(KAKAO_REST_API_KEY 가 있을 때)으로 서버가 직접 한다. 할 일은 캘린더 「일정 추가」 링크로 돌려주고 대신 등록하지 않는다.
+도구 일곱은 판정·계산·안내만 한다. 쿠폰과 일정은 사용자가 말한 것을 받고, 매장 확인은 카카오 로컬 키워드 검색
+(KAKAO_REST_API_KEY 가 있을 때)으로 서버가 직접 한다(동네 자리 둘레 1km, 가까운 순). 할 일은 캘린더 「일정 추가」 링크로
+돌려주고 대신 등록하지 않는다. 키가 있으면 에이전트가 넣은 장소 목록은 쓰지 않고(지어낸 매장 막기) 사용자가 말한 있음/없음만 둔다.
 2026-12-04 Be My Agent 빌더에 카카오 공식 MCP(선물하기·톡캘린더·카카오맵)가 없어 선물함 조회·할 일 등록 입력을 뺐다.
 """
 from __future__ import annotations
@@ -23,7 +24,7 @@ import rules  # noqa: E402
 
 PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"]
 NAME = "가는 길 쿠폰"
-SERVER_INFO = {"name": "gift-on-the-way", "title": NAME, "version": "0.4.0"}
+SERVER_INFO = {"name": "gift-on-the-way", "title": NAME, "version": "0.5.0"}
 DESCRIPTION = (
     "선물함 쿠폰을 보면서 「이번 주에 갈 일 있겠지」 하다가 날짜를 넘긴 적 있나요? "
     "만료 30일 전부터 알림이 오지만 쓸 날과 장소는 여전히 내가 정해야 하죠. "
@@ -38,8 +39,8 @@ DESCRIPTION = (
     "쿠폰과 일정은 서버에 남기지 않고 연장과 환불은 본인 확인이 필요해 신청 순서만 안내합니다."
 )
 STARTERS = [
-    "지금 홍대입구야. 스타벅스 아메리카노 쿠폰(12월 20일까지)이랑 투썸 케이크 교환권(12월 12일까지) 여기서 쓸 수 있어?",
-    "스타벅스 쿠폰이 12월 10일까지야. 9일 수요일에 강남역 미팅이 있어. 언제 어디서 쓰면 돼?",
+    "2026년 12월 4일 기준이야. 지금 홍대입구야. 스타벅스 아메리카노 쿠폰(12월 20일까지)이랑 투썸 케이크 교환권(12월 12일까지) 여기서 쓸 수 있어?",
+    "2026년 12월 4일 기준이야. 스타벅스 쿠폰이 12월 10일까지야. 9일 수요일에 강남역 미팅이 있어. 언제 어디서 쓰면 돼?",
     "유효기간 지난 3만 원 치킨 교환권 환불하면 얼마 받아?",
 ]
 INSTRUCTIONS = (
@@ -59,18 +60,23 @@ _GIFT = {
         "id": {"type": "string", "description": "선물 식별자(없으면 순번)"},
         "name": {"type": "string", "description": "상품명. 예: 아메리카노 T"},
         "brand": {"type": "string", "description": "브랜드·사용처. 예: 스타벅스. 모르면 넣지 않음"},
-        "expires": {"type": "string", "description": "유효기간 마지막 날. 2026-12-04 또는 ISO 8601 날짜시각"},
+        "expires": {"type": "string", "description": ("유효기간 마지막 날. 2026-12-04 꼴. 사용자가 연도를 말하지 않았으면 "
+                                                      "12-04 처럼 월-일만 넣으면 서버가 기준 날짜로 연도를 채움")},
         "price": {"type": "integer", "description": "상품권 금액(원)"},
         "balance": {"type": "integer", "description": "금액권의 남은 잔액(원). 교환권이면 넣지 않음"},
         "purchased": {"type": "string", "description": "구매일(반환 청구 기한 계산용). 모르면 넣지 않음"},
+        "kind": {"type": "string", "enum": list(rules.EXCLUDED),
+                 "description": ("표준약관 적용 밖인 쿠폰일 때만. 이벤트 경품처럼 발행사가 돈을 받지 않고 준 쿠폰은 「무상 제공」"
+                                 "(친구가 사서 보낸 선물은 아님). 버스·기차 이용권은 「운송」, 통신 이용권은 「통신」, "
+                                 "특정 영화·공연 관람권은 「특정 공연·영화 관람권」. 사용자가 말한 경우만 넣음")},
     },
     "required": ["name", "expires"],
 }
 _STORES = {
     "type": "object",
     "description": ("보통 비워 둡니다(서버가 카카오 로컬 검색으로 직접 찾음). 서버가 검색하지 못해 search_first·search 가 오면 "
-                    "키는 그 「<동네> <브랜드>」 낱말 그대로, 값은 그 낱말로 찾은 장소 목록(장소마다 place_name). "
-                    "찾을 도구가 없으면 넣지 말고 사용자에게 그 동네에 매장이 있는지 묻습니다."),
+                    "사용자에게 그 동네에 매장이 있는지 묻고, 키는 그 「<동네> <브랜드>」 낱말 그대로, 값은 사용자가 있다고 하면 true, "
+                    "없다고 하면 false. 장소 이름이나 목록을 지어내 넣지 않습니다(서버가 검색할 수 있으면 목록은 무시함)."),
     "additionalProperties": {},
 }
 _TODAY = {"type": "string", "description": ("기준 날짜(YYYY-MM-DD). 사용자가 「12월 1일 기준으로」처럼 날짜를 말하면 그 날짜, "
@@ -97,7 +103,8 @@ TOOLS = [
             "5. stores: 처음엔 비워 둠\n\n"
             "# 결과 다루기\n"
             "- search_first 가 있으면 서버가 매장을 찾지 못한 것. 그 동네에 매장이 있는지 사용자에게 묻거나 stores 에 찾은 결과를 넣어 다시 호출\n"
-            "- plan 이 \"동네 필요\"면 자주 가는 동네 2곳을, \"사용처 확인\"이면 쿠폰 사용처를 사용자에게 물음\n"
+            "- plan 이 \"동네 필요\"면 자주 가는 동네 2곳을, \"사용처 확인\"이면 쿠폰 사용처를 사용자에게 물음. text 의 예문을 그대로 보여 줌\n"
+            "- plan 이 \"앱에서 쓰기\"면 매장을 찾지 않는 앱 쿠폰, \"발행사 약관 확인\"이면 표준약관 적용 밖이라 비율을 말하지 않음\n"
             "- 줄마다 text 를 고치지 않고 그대로 보여 주고 map_link 가 있으면 함께 보여 줌\n"
             "- store 가 있으면 매장 이름·주소와 store.map_link(지도), store.route_link(길찾기)를 함께 보여 줌\n"
             "- schedule_text 가 있으면 맨 위에 이번 쓸 날 일정표로 보여 줌\n"
@@ -139,7 +146,8 @@ TOOLS = [
             "3. here: 사용자가 말한 동네 그대로\n"
             "4. stores: 비워 둠. search 가 오면 서버가 매장을 찾지 못한 것이니 사용자에게 그 동네에 매장이 있는지 물음\n\n"
             "# 결과\n"
-            "- text 를 그대로 보여 줌. 만료된 쿠폰과 브랜드를 모르는 쿠폰(brand_unknown)은 빠짐\n"
+            "- text 를 그대로 보여 줌. 만료된 쿠폰(expired)의 반환 안내와 앱에서 쓰는 쿠폰(app)도 text 에 들어 있음. "
+            "브랜드를 모르는 쿠폰(brand_unknown)은 사용처를 물음\n"
             "- use 줄에 store 가 있으면 store.map_link(지도)와 store.route_link(길찾기)를 함께 보여 줌"
         ),
         "inputSchema": {
@@ -163,12 +171,14 @@ TOOLS = [
             "- 선물함 전체 정리는 PlanGiftUse(만료된 쿠폰의 반환 금액도 함께 냄)\n"
             "- 어디서 어떻게 신청하는지는 GuideExtendOrRefund\n\n"
             "# 결과\n"
-            "- 발행사 약관이 표준약관과 다르면 발행사 약관을 따른다는 말을 함께 전함"
+            "- 발행사 약관이 표준약관과 다르면 발행사 약관을 따른다는 말을 함께 전함\n"
+            "- excluded 가 오면 표준약관 적용 밖이라 금액을 계산하지 않은 것. text 를 그대로 전함"
         ),
         "inputSchema": {
             "type": "object",
             "properties": {"face": {"type": "integer", "description": "상품권 금액(원)"},
-                           "balance": {"type": "integer", "description": "금액권의 남은 잔액(원). 모르면 넣지 않음"}},
+                           "balance": {"type": "integer", "description": "금액권의 남은 잔액(원). 모르면 넣지 않음"},
+                           "kind": _GIFT["properties"]["kind"]},
             "required": ["face"],
         },
         "annotations": _RO,
@@ -195,7 +205,8 @@ TOOLS = [
                            "today": _TODAY,
                            "price": {"type": "integer", "description": "상품권 금액(원). 모르면 넣지 않음"},
                            "balance": {"type": "integer", "description": "금액권 잔액(원). 모르면 넣지 않음"},
-                           "purchased": {"type": "string", "description": "구매일. 모르면 넣지 않음"}},
+                           "purchased": {"type": "string", "description": "구매일. 모르면 넣지 않음"},
+                           "kind": _GIFT["properties"]["kind"]},
             "required": ["action", "expires", "today"],
         },
         "annotations": _RO,
@@ -215,7 +226,8 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {"topic": {"type": "string", "enum": guide.TOPICS,
-                                     "description": "반환(만료 뒤 비율·5년)·연장(3개월 단위)·알림(30일 전 3번)·유효기간(최소 기간)"}},
+                                     "description": ("반환(만료 뒤 비율·5년)·연장(3개월 단위)·알림(30일 전 3번)·유효기간(최소 기간)·"
+                                                     "적용 범위(무상 제공·운송·통신·특정 관람권은 적용 밖)")}},
             "required": ["topic"],
         },
         "annotations": _RO,
@@ -261,7 +273,9 @@ TOOLS = [
             "type": "object",
             "properties": {"tasks": {"type": "array", "items": {
                 "type": "object",
-                "properties": {"content": {"type": "string"}, "due": {"type": "string", "description": "날짜(YYYY-MM-DD)"}},
+                "properties": {"content": {"type": "string"}, "due": {"type": "string", "description": "날짜(YYYY-MM-DD)"},
+                               "place": {"type": "string", "description": "task 에 있으면 그대로(캘린더 장소 칸)"},
+                               "link": {"type": "string", "description": "task 에 있으면 그대로(길찾기 링크, 캘린더 설명 칸)"}},
                 "required": ["content", "due"]},
                 "description": "PlanGiftUse 결과 rows 의 task 가운데 사용자가 고른 것"}},
             "required": ["tasks"],
@@ -279,8 +293,9 @@ def _need(args: dict, *keys):
     for k in keys:
         if args.get(k) in (None, "", []):
             hint = {"today": "기준 날짜(YYYY-MM-DD)를 넣어 주세요. 사용자가 말한 날짜나 오늘 날짜",
-                    "gifts": "사용자가 말한 쿠폰을 넣어 주세요. 모르면 브랜드·이름·유효기간을 물어 주세요",
-                    "here": "사용자에게 지금 있는 동네를 물어 주세요",
+                    "gifts": ("사용자가 말한 쿠폰을 넣어 주세요. 모르면 이렇게 물어 주세요: 쿠폰 브랜드와 이름, 유효기간을 알려 주세요. "
+                              "예: 「스타벅스 아메리카노 T, 12월 20일까지」"),
+                    "here": "사용자에게 지금 있는 동네를 물어 주세요. 예: 「지금 홍대입구역이야」",
                     "face": "상품권 금액(원)을 넣어 주세요",
                     "expires": "쿠폰 유효기간 마지막 날을 넣어 주세요",
                     "tasks": "PlanGiftUse 결과의 task 를 넣어 주세요",
@@ -289,14 +304,20 @@ def _need(args: dict, *keys):
 
 
 def _with_search(run, stores):
-    """검색할 낱말이 나오면 카카오 로컬 키가 있을 때 서버가 직접 찾아 한 번 더 판정한다. 키가 없거나 실패하면 낱말을 그대로 돌려줌."""
+    """검색할 낱말이 나오면 카카오 로컬 키가 있을 때 서버가 직접 찾아 한 번 더 판정한다. 키가 없거나 실패하면 낱말을 그대로 돌려줌.
+
+    키가 있으면 에이전트가 넣은 장소 목록은 버리고 사용자가 말한 있음/없음(true/false)만 둔다. 모델이 매장을 지어내 넣는 일을 막는다."""
+    stores = dict(stores or {})
+    if kakao_local.enabled():
+        stores = {k: v for k, v in stores.items() if isinstance(v, bool)}
     out = run(stores)
-    words = out.get("search_first") or out.get("search") or []
-    if words and kakao_local.enabled():
-        filled, failed = kakao_local.fill(words, stores)
+    pairs = out.get("search_pairs") or []
+    if pairs and kakao_local.enabled():
+        filled, failed = kakao_local.fill(pairs, stores)
         if not failed:
             out = run(filled)
-            out["searched_by"] = {"by": "server", "api": "카카오 로컬 키워드 검색", "words": words}
+            out["searched_by"] = {"by": "server", "api": "카카오 로컬 키워드 검색(동네 자리 둘레 1km, 가까운 순)",
+                                  "words": [p[0] for p in pairs]}
     return out
 
 
@@ -311,7 +332,7 @@ def _nearby(here: str, brands, limit=None) -> dict:
         return {**out, "plan": "지도 링크", "text": "지금은 매장을 직접 찾을 수 없어요. 지도 링크에서 찾아 주세요"}
     lines = []
     for b in brands:
-        r = kakao_local.nearby(here, b)
+        r = kakao_local.nearby(here, rules.canonical(b))
         if r is None:
             lines.append(f"{b}는 지금 찾지 못했어요")
             continue
@@ -342,12 +363,16 @@ def call_tool(name: str, args: dict) -> dict:
             _need(args, "face")
             if int(args["face"]) <= 0:
                 raise ToolError("face 가 0원 이하예요. 상품권 금액(원)을 넣어 주세요")
+            ex = rules.excluded({"kind": args.get("kind")})
+            if ex:
+                return {"excluded": ex, "rule": "제3조 ①", "source": guide.FTC_URL, "note": guide.NOTE,
+                        "text": f"이 쿠폰은 {rules.EXCLUDED[ex]}이라 표준약관이 적용되지 않아요. 돌려받을 수 있는지와 비율은 발행사 약관을 따라요"}
             r = rules.refund(int(args["face"]), args.get("balance"))
             return {**r, "source": rules.SOURCE, "note": guide.NOTE}
         if name == "GuideExtendOrRefund":
             _need(args, "action", "expires", "today")
             return guide.guide(args["action"], args["expires"], args["today"], args.get("price"),
-                               args.get("balance"), args.get("purchased"))
+                               args.get("balance"), args.get("purchased"), args.get("kind"))
         if name == "GetGiftRule":
             _need(args, "topic")
             return guide.gift_rule(args["topic"])

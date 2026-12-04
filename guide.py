@@ -21,6 +21,15 @@ KAKAO_GIFT_URL = "https://gift.kakao.com/product/11201436"  # 상품 화면 「�
 KAKAO_2026_URL = "https://biz.sbs.co.kr/amp/article/20000319285"
 
 CLAUSES = {
+    "적용 범위": {
+        "clause": "제3조 ①",
+        "text": ("이 약관은 제2조 제1항 각 호의 형태로 발행되는 신유형 상품권에만 적용된다. 다만 다음 각 호의 경우에는 이 약관은 적용되지 않는다. "
+                 "1. 발행자가 신유형 상품권을 고객에게 전액 무상 제공한 경우 ※ 무상제공인 경우 무상제공임을 표시하여야 함 "
+                 "2. 버스, 기차 등 운송서비스 이용만을 목적으로 발행된 경우 "
+                 "3. 전화카드 등 통신서비스 이용만을 목적으로 발행된 경우 "
+                 "4. 특정 영화 또는 특정 공연을 관람하는 권리 등 특정 서비스 이용권의 매매를 증명하기 위해 발행된 경우"),
+        "source": FTC_URL, "checked": CHECKED,
+    },
     "유효기간": {
         "clause": "제5조 ②·③",
         "text": ("② 발행자는 제1항의 유효기간을 상품권을 구매한 날 또는 충전일로부터 1년 이상으로 정할 수 있다. "
@@ -72,14 +81,27 @@ def gift_rule(topic: str) -> dict:
 
 
 def guide(action: str, expires: str, today: str, price: int | None = None, balance: int | None = None,
-          purchased: str | None = None) -> dict:
-    """선물함에서 연장·환불을 직접 하는 순서와 기한. 대신 처리하지 않는다."""
-    t, exp = rules._d(today), rules._d(expires)
+          purchased: str | None = None, kind: str | None = None) -> dict:
+    """선물함에서 연장·환불을 직접 하는 순서와 기한. 대신 처리하지 않는다. kind 가 표준약관 적용 밖이면 비율·단위를 말하지 않는다."""
+    t = rules._d(today)
+    exp = rules._d(expires, t)
     left = (exp - t).days
     action = (action or "").strip()
     if action not in ("연장", "환불"):
         raise rules.InputError("action 은 연장 또는 환불")
     where = "카카오톡 > 선물하기 > 선물함 > 받은 선물에서 그 쿠폰을 열어요"
+    ex = rules.excluded({"kind": kind})
+    if ex:
+        steps = [where, "쿠폰 화면의 유의사항에서 연장과 환불 조건을 확인해요",
+                 f"이 쿠폰은 {rules.EXCLUDED[ex]}이라 표준약관이 적용되지 않아요. 연장과 환불은 발행사 약관을 따라요"]
+        if action == "연장" and left >= 0:
+            steps.append(f"연장을 받아 준다면 {exp.month}월 {exp.day}일 유효기간 마지막 날 안에 요청해야 해요")
+        out = {"action": action, "d_day": left, "excluded": ex, "refund": None, "steps": steps,
+               "rule": gift_rule("적용 범위")["clause"]}
+        out["text"] = " ".join(x.rstrip(".") + "." for x in steps)
+        out["note"] = "연장·환불은 본인 확인이 필요해 선물함에서 직접 신청해요. 버튼 이름은 앱 버전에 따라 다를 수 있어요."
+        out["source"] = [KAKAO_GIFT_URL, FTC_URL]
+        return out
     if action == "연장" and left < 0:
         action, switched = "환불", f"유효기간이 {-left}일 지나 연장은 할 수 없어요. 연장은 유효기간 안에서만 돼요. 대신 반환을 청구할 수 있어요"
     else:
@@ -108,7 +130,7 @@ def guide(action: str, expires: str, today: str, price: int | None = None, balan
             steps.append("유효기간 안 환불 조건은 발행사 약관을 따라요. 아래 금액은 유효기간이 지난 뒤 반환 청구 기준이에요")
         steps.append(r["text"] if r else "상품권 금액을 알려 주면 받을 금액을 계산해요")
         if purchased:
-            b = rules._d(purchased)
+            b = rules._d(purchased, t, past=True)
             try:
                 until = b.replace(year=b.year + 5)
             except ValueError:
@@ -138,10 +160,14 @@ def todo_links(tasks: list[dict]) -> dict:
     for tk in tasks:
         content, d = str(tk["content"]).strip(), rules._d(tk["due"])
         nxt = d + rules.timedelta(days=1)
-        q = urlencode({"action": "TEMPLATE", "text": content, "dates": f"{d:%Y%m%d}/{nxt:%Y%m%d}",
-                       "details": "가는 길 쿠폰이 만든 할 일이에요. 저장을 눌러야 캘린더에 들어가요."}, safe="/")
+        details = "가는 길 쿠폰이 만든 할 일이에요. 저장을 눌러야 캘린더에 들어가요."
+        if tk.get("link"):
+            details += f" 길찾기: {tk['link']}"
+        p = {"action": "TEMPLATE", "text": content, "dates": f"{d:%Y%m%d}/{nxt:%Y%m%d}", "details": details}
+        if tk.get("place"):
+            p["location"] = str(tk["place"]).strip()
         items.append({"content": content, "due": d.isoformat(),
-                      "calendar_link": "https://calendar.google.com/calendar/render?" + q})
+                      "calendar_link": "https://calendar.google.com/calendar/render?" + urlencode(p, safe="/")})
     lines = [f"{d.month}월 {d.day}일 {it['content']}" for it, d in ((it, rules._d(it["due"])) for it in items)]
     return {"todos": items, "count": len(items),
             "text": f"할 일 {len(items)}개예요. " + ". ".join(lines) + ".",

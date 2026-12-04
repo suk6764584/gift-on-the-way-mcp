@@ -2,6 +2,8 @@
 
 키가 없거나 검색이 실패하면 아무것도 하지 않고 검색할 낱말을 돌려준다(에이전트가 사용자에게 묻거나 찾은 결과를 넣음).
 12-04: 좌표·장소 주소·거리까지 받아 매장 지도 링크와 길찾기 링크, 근처 매장(nearby)을 만든다.
+12-04 v1.2: 판정 도구(PlanGiftUse·GiftsUsableHere)도 동네 자리를 먼저 찾고 그 둘레 1km 를 가까운 순으로 찾는다(fill).
+  같은 검색은 10분 동안 기억해 같은 질문에 같은 매장이 나오게 하고, 여러 동네는 동시에 찾는다. 한 번 기다리는 시간 3초.
 에이전트가 검색어를 바꿔 넣어 결과가 흔들리는 일을 줄이려는 것(2026-12-02 패널 QA 지적).
 API: GET https://dapi.kakao.com/v2/local/search/keyword.json?query=… , 머리 Authorization: KakaoAK <REST 키>
 """
@@ -9,8 +11,16 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+
+TIMEOUT = 3.0
+HERE_RADIUS = 1000     # 판정 도구가 「그 동네에 매장이 있다」로 보는 거리(m)
+NEAR_RADIUS = 2000     # FindNearbyStores 반경(m)
+_TTL = 600
+_CACHE: dict = {}
 
 
 def _url() -> str:
@@ -30,9 +40,9 @@ def _doc(d: dict) -> dict:
     return out
 
 
-def search(query: str, timeout: float = 5.0, x: str | None = None, y: str | None = None,
+def search(query: str, timeout: float = TIMEOUT, x: str | None = None, y: str | None = None,
            radius: int | None = None, sort: str | None = None, size: int = 15) -> list[dict] | None:
-    """장소 목록(이름·주소·좌표·장소 주소, 중심을 주면 거리 m). 키가 없거나 실패하면 None."""
+    """장소 목록(이름·주소·좌표·장소 주소, 중심을 주면 거리 m). 키가 없거나 실패하면 None. 성공한 결과는 10분 기억."""
     key = os.environ.get("KAKAO_REST_API_KEY")
     if not key:
         return None
@@ -43,16 +53,23 @@ def search(query: str, timeout: float = 5.0, x: str | None = None, y: str | None
         q["radius"] = radius
     if sort:
         q["sort"] = sort
-    req = urllib.request.Request(_url() + "?" + urllib.parse.urlencode(q), headers={"Authorization": f"KakaoAK {key}"})
+    url = _url() + "?" + urllib.parse.urlencode(q)
+    hit = _CACHE.get(url)
+    if hit and time.time() - hit[0] < _TTL:
+        return [dict(d) for d in hit[1]]
+    req = urllib.request.Request(url, headers={"Authorization": f"KakaoAK {key}"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            docs = json.loads(r.read().decode("utf-8")).get("documents", [])
+            docs = [_doc(d) for d in json.loads(r.read().decode("utf-8")).get("documents", [])]
     except Exception:
         return None
-    return [_doc(d) for d in docs]
+    if len(_CACHE) > 500:
+        _CACHE.clear()
+    _CACHE[url] = (time.time(), docs)
+    return [dict(d) for d in docs]
 
 
-def nearby(area: str, brand: str, radius: int = 2000) -> dict | None:
+def nearby(area: str, brand: str, radius: int = NEAR_RADIUS) -> dict | None:
     """동네 이름을 먼저 찾아 그 자리를 중심으로 브랜드 매장을 가까운 순으로. 실패하면 None, 동네를 못 찾으면 center 가 빈 값."""
     c = search(area, size=1)
     if c is None:
@@ -65,13 +82,25 @@ def nearby(area: str, brand: str, radius: int = 2000) -> dict | None:
     return {"center": c[0]["place_name"], "docs": docs}
 
 
-def fill(words: list[str], stores: dict | None) -> tuple[dict, list[str]]:
-    """검색할 낱말을 직접 찾아 stores 에 더한다. 돌려주는 둘째 값은 찾지 못한(실패한) 낱말."""
+def fill(pairs: list, stores: dict | None, radius: int = HERE_RADIUS) -> tuple[dict, list[str]]:
+    """pairs: [낱말, 동네, 검색할 브랜드]. 동네 자리 둘레 radius 안을 가까운 순으로 찾아 stores[낱말] 에 넣는다.
+    동네 자리를 못 찾으면 「<동네> <브랜드>」 키워드 검색으로 넘어간다. 돌려주는 둘째 값은 찾지 못한(실패한) 낱말."""
     out, failed = dict(stores or {}), []
-    for w in words:
-        res = search(w)
-        if res is None:
-            failed.append(w)
-        else:
-            out[w] = res
+
+    def one(p):
+        word, area, brand = p[0], p[1], p[2]
+        r = nearby(area, brand, radius)
+        if r is None:
+            return word, None
+        if not r["center"]:
+            return word, search(word)
+        return word, r["docs"]
+
+    if pairs:
+        with ThreadPoolExecutor(max_workers=min(4, len(pairs))) as ex:
+            for word, res in ex.map(one, pairs):
+                if res is None:
+                    failed.append(word)
+                else:
+                    out[word] = res
     return out, failed
