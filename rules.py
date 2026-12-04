@@ -75,11 +75,11 @@ def _norm(s: str) -> str:
 
 
 ALIASES = [  # 같은 브랜드의 다른 표기(사용자 오타·영문·줄임)
-    ["스타벅스", "스벅", "Starbucks"], ["배스킨라빈스", "베스킨라빈스", "배라"], ["투썸플레이스", "투썸"],
+    ["스타벅스", "스벅", "Starbucks"], ["배스킨라빈스", "베스킨라빈스", "배라", "베라"], ["투썸플레이스", "투썸"],
     ["CU", "씨유"], ["GS25", "지에스25"], ["이마트24", "emart24"], ["BBQ", "비비큐"], ["bhc", "비에이치씨"],
     ["이디야커피", "이디야"], ["파리바게뜨", "파리바게트", "파바"], ["던킨", "던킨도너츠"], ["메가MGC커피", "메가커피"],
     ["세븐일레븐", "7-ELEVEn"], ["맥도날드", "McDonald's", "맥날"], ["버거킹", "Burger King"], ["뚜레쥬르", "뚜레주르"],
-    ["빽다방", "백다방"], ["공차", "Gong cha"],
+    ["빽다방", "백다방"], ["공차", "Gong cha"], ["교촌치킨", "교촌"], ["BHC치킨", "bhc"], ["굽네치킨", "굽네"],
 ]
 _SUFFIX = ("커피", "치킨", "카페", "플레이스")
 ONLINE = [  # 매장이 아니라 앱·온라인에서 쓰는 쿠폰(동네를 고르지 않음)
@@ -430,8 +430,11 @@ def plan_here(gifts: list[dict], today: str, here: str, stores: dict | None = No
 
     def row(g):
         b, exp = (g.get("brand") or "").strip(), _d(g["expires"], t)
-        return {"id": g.get("id"), "name": g.get("name") or label(b, None), "brand": b, "label": label(b, g.get("name")),
-                "expires": exp.isoformat(), "d_day": (exp - t).days}
+        r = {"id": g.get("id"), "name": g.get("name") or label(b, None), "brand": b, "label": label(b, g.get("name")),
+             "expires": exp.isoformat(), "d_day": (exp - t).days}
+        if g.get("balance") is not None:
+            r["balance"] = int(g["balance"])
+        return r
 
     use, none = [], []
     for g in shops:
@@ -457,6 +460,10 @@ def plan_here(gifts: list[dict], today: str, here: str, stores: dict | None = No
             cards.append(f"{u['brand']}{_jo(u['brand'], '은', '는')} {_card_text(u['store'])}")
     if cards:
         text += ". 찾은 매장: " + ", ".join(cards)
+    money = [u for u in use if "balance" in u]
+    if money:   # 금액권은 잔액 안에서 다른 메뉴로 올려 쓸 수 있다(제6조 ③)
+        text += ". 금액권은 잔액 안에서 어떤 메뉴든 고르고 모자라면 차액만 더 내요: " + ", ".join(
+            f"{u['label']} 잔액 {u['balance']:,}원" for u in money)
     if none:
         text += (". 이 동네에서 매장을 찾지 못한 쿠폰: " + ", ".join(f"{n['label']} D-{n['d_day']}" for n in none))
         if any(n["d_day"] <= 3 for n in none):

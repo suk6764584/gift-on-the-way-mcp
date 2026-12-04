@@ -72,24 +72,32 @@ def course(gifts: list[dict], today: str, here: str, center: dict | None, stores
     if not live:
         raise rules.InputError("코스로 엮을 쿠폰이 없어요. 매장에서 쓰는 쿠폰의 브랜드와 유효기간을 넣어 주세요")
     live.sort(key=lambda g: (STEP.index(step_of(g["brand"])), rules._d(g["expires"], t), str(g.get("id"))))
+    # 한 코스에 종류마다 한 곳: 만료가 가까운 쿠폰부터 보고 매장이 있는 첫 쿠폰을 고른다.
+    # 같은 종류가 더 있으면 다음 코스로 돌린다(카페 셋을 잇달아 넣지 않게, 12-05 QA)
+    later = []
     if not center or not (center.get("x") and center.get("y")):
         return {"plan": "동네 확인", "here": here,
                 "text": f"「{here}」 자리를 지도에서 찾지 못했어요. 역 이름으로 알려 주세요. 예: 「홍대입구역에서 코스 짜 줘」"}
     pos = (float(center["y"]), float(center["x"]))
     clock = _hm(start)
     stops, missing, used = [], [], set()
+    done_step = set()
     for g in live:
         b = g["brand"].strip()
+        step = step_of(b)
+        if step in done_step and step != "기타":
+            later.append(rules.label(b, g.get("name")))
+            continue
         cands = [it for it in rules.matching(stores.get(b) or [], b) if it.get("x") and it.get("y")]
         cands = [it for it in cands if (it.get("place_name"), it.get("x")) not in used]
         if not cands:
             missing.append(rules.label(b, g.get("name")))
             continue
+        done_step.add(step)
         best = min(cands, key=lambda it: (_meters(pos, (float(it["y"]), float(it["x"]))), it.get("place_name", "")))
         m = _meters(pos, (float(best["y"]), float(best["x"])))
         used.add((best.get("place_name"), best.get("x")))
         card = rules.store_card({**best, "distance": None})
-        step = step_of(b)
         nm = (g.get("name") or "").strip()
         if nm and any(rules._norm(nm).startswith(f) for f in rules.brand_forms(b) if f):
             nm = nm[len(nm.split()[0]):].strip() if " " in nm else ""
@@ -118,9 +126,11 @@ def course(gifts: list[dict], today: str, here: str, center: dict | None, stores
     text = head + ". " + " → ".join(lines)
     if missing:
         text += ". 둘레 2km 안에 매장이 없어 뺀 쿠폰: " + ", ".join(missing)
+    if later:
+        text += ". 같은 종류가 겹쳐 다음 코스로 남긴 쿠폰: " + ", ".join(later)
     if len(stops) > 4:
         text += ". 길찾기 링크에는 앞 4곳만 들어가요"
-    return {"plan": "쿠폰 코스", "here": here, "center": center.get("place_name"), "stops": stops, "missing": missing,
+    return {"plan": "쿠폰 코스", "here": here, "center": center.get("place_name"), "stops": stops, "missing": missing, "later": later,
             "total_walk_min": total, "route_link": link, "text": text,
             "note": "걷는 시간은 직선 거리에 1.25배를 곱한 어림값이에요. 길찾기 링크를 열면 카카오맵이 실제 길로 다시 재요."}
 
@@ -136,6 +146,8 @@ def organize(gifts: list[dict], today: str) -> dict:
     """만료순 정리와 쿠폰마다 만료 7일 전 알림 일정 링크(이미 7일 안이면 오늘). 지난 쿠폰은 돌려받을 금액."""
     t = rules._d(today)
     rows = []
+    nodate = [rules.label(g.get("brand"), g.get("name")) for g in gifts if not g.get("expires")]
+    gifts = [g for g in gifts if g.get("expires")]
     for g in sorted(gifts, key=lambda g: (rules._d(g["expires"], t), str(g.get("id")))):
         exp = rules._d(g["expires"], t)
         b = (g.get("brand") or "").strip()
@@ -169,15 +181,21 @@ def organize(gifts: list[dict], today: str) -> dict:
     month = [r for r in rows if r["state"] == "보관" and 7 < r["d_day"] <= 31]
     gone = [r for r in rows if r["state"] == "만료"]
     back = sum((r.get("refund") or {}).get("cash", 0) for r in gone)
-    parts = [f"쿠폰 {len(rows)}장을 만료가 가까운 순서로 정리했어요"]
+    parts = [f"쿠폰 {len(rows)}장을 만료가 가까운 순서로 정리했어요"] if rows else []
     if week:
         parts.append("7일 안에 만료: " + ", ".join(f"{r['label']} D-{r['d_day']}" for r in week))
     if month:
         parts.append("한 달 안에 만료: " + ", ".join(f"{r['label']} D-{r['d_day']}" for r in month))
     if gone:
         parts.append(f"이미 지난 쿠폰 {len(gone)}장" + (f"은 현금으로 모두 {back:,}원을 돌려받을 수 있어요" if back else "은 반환을 청구할 수 있어요"))
-    parts.append("쿠폰마다 만료 7일 전 알림 일정 링크를 붙였어요. 링크를 열어 저장하면 내 캘린더가 쿠폰함이 돼요")
-    return {"plan": "쿠폰함", "rows": rows, "text": ". ".join(parts),
+    free = [r for r in rows if r.get("excluded") == "무상 제공" and r["state"] == "보관"]
+    if free:
+        parts.append("무상으로 받은 쿠폰은 환불이 안 될 수 있어 기간 안에 쓰는 게 좋아요: " + ", ".join(f"{r['label']} D-{r['d_day']}" for r in free))
+    if nodate:
+        parts.append("유효기간을 몰라 빼 둔 쿠폰: " + ", ".join(nodate) + ". 유효기간을 알려 주면 함께 정리해요")
+    if rows:
+        parts.append("쿠폰마다 만료 7일 전 알림 일정 링크를 붙였어요. 링크를 열어 저장하면 내 캘린더가 쿠폰함이 돼요")
+    return {"plan": "쿠폰함", "rows": rows, "no_date": nodate, "text": ". ".join(parts),
             "note": "바코드와 쿠폰 번호는 받지 않아요. 일정에는 브랜드, 상품명, 유효기간만 들어가요."}
 
 
@@ -213,7 +231,8 @@ def keep_or_refund(today: str, expires: str | None = None, price: int | None = N
             opts.append({"option": "연장", "won": None, "rule": "제5조 ④",
                          "text": f"{exp.month}월 {exp.day}일 전까지 선물함에서 연장을 요청하면 3개월 단위로 늘어나요"
                                  + (f". 카카오가 발행한 쿠폰은 {opens.month}월 {opens.day}일부터 연장 버튼이 열려요" if opens > t else "")})
-        if amount_type == "금액권" and price and balance is not None:
+        if amount_type == "금액권" and price:
+            balance = int(price) if balance is None else balance
             p, bal = int(price), int(balance)
             spent = p - bal
             need_rate = 80 if p <= 10_000 else 60
@@ -268,6 +287,8 @@ COUNTER = {
               "say": "상품권으로 받은 물품도 현금영수증을 발급해 주셔야 한다고 알고 있어요."},
     "이 매장 안 됨": {"clause": "제6조 ②", "law": "다만, 미리 신유형 상품권에 표시한 경우, 특정 매장 또는 물품 등에 대하여 상품권의 사용을 제한할 수 있다.",
                  "say": "쿠폰 화면에 사용 불가 매장으로 적혀 있지 않다면 쓸 수 있는 매장으로 알고 있어요."},
+    "다른 메뉴로 바꾸기": {"clause": "제6조 ③", "law": "금액형 신유형 상품권의 경우, 잔액 범위 내에서 사용 횟수에 제한 없이 사용가능하며 사용 시 사용금액만큼 차감된다.",
+                  "say": "금액권이면 잔액 안에서 다른 메뉴를 고르고 모자라는 만큼만 더 낼게요. 교환권이면 다른 메뉴로 바꾸고 차액을 내도 되는지 여쭤볼게요."},
     "추가 요금": {"clause": "제6조 ①", "law": "고객이 유효기간 내에 신유형 상품권의 금액 또는 수량의 범위 내에서 물품 등의 제공을 요구하는 경우 발행자 등은 즉시 해당 물품 등을 제공한다.",
               "say": "쿠폰에 적힌 범위 안에서는 추가 요금 없이 받을 수 있다고 알고 있어요."},
 }
@@ -281,6 +302,9 @@ def counter(situation: str) -> dict:
     if c is None:
         raise rules.InputError("situation 은 " + ", ".join(COUNTER) + " 가운데 하나")
     extra = ""
+    if s == "다른 메뉴로 바꾸기":
+        extra = (". 교환권을 다른 메뉴로 바꾸는 것은 표준약관에 정한 바가 없어 쿠폰 화면 유의사항과 매장 정책을 따라요. "
+                 "금액권은 잔액 안에서 어떤 메뉴든 쓸 수 있고 남은 잔액은 다음에 다시 써요")
     if s == "이 매장 안 됨":
         extra = ". 사용 불가 매장으로 적혀 있으면 가까운 다른 매장을 찾아 드릴게요"
     return {"situation": s, "clause": c["clause"], "law": c["law"], "say": c["say"], "next": COUNTER_NEXT,
