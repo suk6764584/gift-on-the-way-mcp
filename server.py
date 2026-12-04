@@ -23,7 +23,7 @@ import rules  # noqa: E402
 
 PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"]
 NAME = "가는 길 쿠폰"
-SERVER_INFO = {"name": "gift-on-the-way", "title": NAME, "version": "0.3.0"}
+SERVER_INFO = {"name": "gift-on-the-way", "title": NAME, "version": "0.4.0"}
 DESCRIPTION = (
     "선물함 쿠폰을 보면서 「이번 주에 갈 일 있겠지」 하다가 날짜를 넘긴 적 있나요? "
     "만료 30일 전부터 알림이 오지만 쓸 날과 장소는 여전히 내가 정해야 하죠. "
@@ -47,6 +47,7 @@ INSTRUCTIONS = (
     "쿠폰과 일정은 사용자가 말한 것만 넣고 모르는 칸은 사용자에게 묻습니다. "
     "매장이 있는지는 서버가 카카오 로컬 검색으로 직접 확인합니다. "
     "할 일은 MakeTodoLinks 로 캘린더 추가 링크를 만들어 보여 주고 대신 등록하지 않습니다. "
+    "가까운 매장과 걸어서 몇 분인지는 FindNearbyStores 로 찾고 지도·길찾기 링크를 함께 보여 줍니다. "
     "연장·환불은 본인 확인이 필요해 대신 처리하지 않고 GuideExtendOrRefund 로 순서만 안내합니다."
 )
 P = f"[{NAME}] "
@@ -98,6 +99,8 @@ TOOLS = [
             "- search_first 가 있으면 서버가 매장을 찾지 못한 것. 그 동네에 매장이 있는지 사용자에게 묻거나 stores 에 찾은 결과를 넣어 다시 호출\n"
             "- plan 이 \"동네 필요\"면 자주 가는 동네 2곳을, \"사용처 확인\"이면 쿠폰 사용처를 사용자에게 물음\n"
             "- 줄마다 text 를 고치지 않고 그대로 보여 주고 map_link 가 있으면 함께 보여 줌\n"
+            "- store 가 있으면 매장 이름·주소와 store.map_link(지도), store.route_link(길찾기)를 함께 보여 줌\n"
+            "- schedule_text 가 있으면 맨 위에 이번 쓸 날 일정표로 보여 줌\n"
             "- task 를 캘린더에 넣고 싶어 하면 MakeTodoLinks 로 캘린더 추가 링크를 만들어 보여 줌\n"
             "- 연장·환불은 대신 처리하지 않음. GuideExtendOrRefund 로 순서를 안내"
         ),
@@ -136,7 +139,8 @@ TOOLS = [
             "3. here: 사용자가 말한 동네 그대로\n"
             "4. stores: 비워 둠. search 가 오면 서버가 매장을 찾지 못한 것이니 사용자에게 그 동네에 매장이 있는지 물음\n\n"
             "# 결과\n"
-            "- text 를 그대로 보여 줌. 만료된 쿠폰과 브랜드를 모르는 쿠폰(brand_unknown)은 빠짐"
+            "- text 를 그대로 보여 줌. 만료된 쿠폰과 브랜드를 모르는 쿠폰(brand_unknown)은 빠짐\n"
+            "- use 줄에 store 가 있으면 store.map_link(지도)와 store.route_link(길찾기)를 함께 보여 줌"
         ),
         "inputSchema": {
             "type": "object",
@@ -217,6 +221,30 @@ TOOLS = [
         "annotations": _RO,
     },
     {
+        "name": "FindNearbyStores",
+        "title": "근처 매장과 걸어서 몇 분",
+        "description": P + (
+            "동네(역·건물·주소)를 중심으로 브랜드 매장을 가까운 순서로 찾고 거리, 걸어서 몇 분, 주소, 카카오맵 지도 링크와 길찾기 링크를 돌려줍니다. "
+            "반경 2km 안, 브랜드마다 3곳까지입니다.\n\n"
+            "# 언제 호출\n"
+            "- \"홍대입구에서 제일 가까운 스타벅스 어디야?\", \"여기서 쓸 매장 길 알려 줘\"처럼 매장 위치나 길을 물을 때\n"
+            "- GiftsUsableHere 결과의 쿠폰 브랜드로 가까운 매장을 더 보여 달라고 할 때\n\n"
+            "# 호출하지 않음\n"
+            "- 동네를 말하지 않았으면 먼저 물음. 위치를 추측하지 않음\n\n"
+            "# 결과 다루기\n"
+            "- text 를 그대로 보여 주고 매장마다 route_link(길찾기)와 map_link(지도)를 함께 보여 줌\n"
+            "- plan 이 \"지도 링크\"면 map_links 의 검색 링크를 보여 줌"
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"here": {"type": "string", "description": "사용자가 말한 지금 동네·역·건물. 예: 홍대입구역"},
+                           "brands": {"type": "array", "items": {"type": "string"}, "description": "찾을 브랜드. 예: [\"스타벅스\"]"},
+                           "limit": {"type": "integer", "description": "브랜드마다 몇 곳(1~3, 기본 3)"}},
+            "required": ["here", "brands"],
+        },
+        "annotations": {"readOnlyHint": True, "idempotentHint": True, "openWorldHint": True},
+    },
+    {
         "name": "MakeTodoLinks",
         "title": "할 일 목록과 캘린더 추가 링크",
         "description": P + (
@@ -255,7 +283,8 @@ def _need(args: dict, *keys):
                     "here": "사용자에게 지금 있는 동네를 물어 주세요",
                     "face": "상품권 금액(원)을 넣어 주세요",
                     "expires": "쿠폰 유효기간 마지막 날을 넣어 주세요",
-                    "tasks": "PlanGiftUse 결과의 task 를 넣어 주세요"}.get(k, "")
+                    "tasks": "PlanGiftUse 결과의 task 를 넣어 주세요",
+                    "brands": "찾을 브랜드 이름을 넣어 주세요"}.get(k, "")
             raise ToolError(f"{k} 가 없어요. {hint}".strip())
 
 
@@ -268,6 +297,33 @@ def _with_search(run, stores):
         if not failed:
             out = run(filled)
             out["searched_by"] = {"by": "server", "api": "카카오 로컬 키워드 검색", "words": words}
+    return out
+
+
+def _nearby(here: str, brands, limit=None) -> dict:
+    """근처 매장(카카오 로컬, 동네 중심 반경 2km 가까운 순). 키가 없거나 실패하면 지도 검색 링크."""
+    brands = [brands] if isinstance(brands, str) else [str(b).strip() for b in brands if str(b).strip()]
+    if not brands:
+        raise ToolError("brands 가 비었어요. 찾을 브랜드를 넣어 주세요")
+    n = max(1, min(int(limit or 3), 3))
+    out = {"here": here, "plan": "근처 매장", "stores": {}, "map_links": {b: rules.map_link(here, b) for b in brands}}
+    if not kakao_local.enabled():
+        return {**out, "plan": "지도 링크", "text": "지금은 매장을 직접 찾을 수 없어요. 지도 링크에서 찾아 주세요"}
+    lines = []
+    for b in brands:
+        r = kakao_local.nearby(here, b)
+        if r is None:
+            lines.append(f"{b}는 지금 찾지 못했어요")
+            continue
+        if not r["center"]:
+            return {**out, "plan": "동네 확인", "text": f"「{here}」 자리를 지도에서 찾지 못했어요. 역 이름이나 주소로 알려 주세요"}
+        out["center"] = r["center"]
+        cards = [c for c in (rules.store_card(it) for it in rules.matching(r["docs"], b)) if c][:n]
+        out["stores"][b] = cards
+        found = ", ".join(f"{c['name']} {c['distance_m']:,}m 걸어서 {c['walk_min']}분" if "distance_m" in c else c["name"]
+                          for c in cards)
+        lines.append(f"{b}: {found}" if cards else f"{b}: 2km 안에 매장이 없어요")
+    out["text"] = f"{out.get('center', here)} 근처예요. " + " / ".join(lines)
     return out
 
 
@@ -295,6 +351,9 @@ def call_tool(name: str, args: dict) -> dict:
         if name == "GetGiftRule":
             _need(args, "topic")
             return guide.gift_rule(args["topic"])
+        if name == "FindNearbyStores":
+            _need(args, "here", "brands")
+            return _nearby(str(args["here"]).strip(), args["brands"], args.get("limit"))
         if name == "MakeTodoLinks":
             _need(args, "tasks")
             return guide.todo_links(args["tasks"])

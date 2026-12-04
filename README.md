@@ -5,7 +5,8 @@
 
 - MCP Streamable HTTP, 파이썬 표준 라이브러리만 씁니다.
 - 받은 쿠폰과 일정은 저장하지 않습니다.
-- 도구 6개: PlanGiftUse, GiftsUsableHere, CalcExpiredGiftRefund, GuideExtendOrRefund, GetGiftRule, MakeTodoLinks
+- 도구 7개: PlanGiftUse, GiftsUsableHere, CalcExpiredGiftRefund, GuideExtendOrRefund, GetGiftRule, FindNearbyStores, MakeTodoLinks
+- 카카오 로컬 검색으로 찾은 매장마다 주소, 카카오맵 지도 링크와 길찾기 링크, 거리와 걸어서 몇 분을 붙입니다.
 
 ## 실행
 

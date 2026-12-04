@@ -17,6 +17,7 @@
 """
 from __future__ import annotations
 
+import math
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import quote
 
@@ -86,6 +87,47 @@ def _has_store(v, brand: str) -> bool:
 def map_link(area: str, brand: str) -> str:
     """카카오맵 검색 링크(「<동네> <브랜드>」 검색 화면으로 열림)."""
     return "https://map.kakao.com/link/search/" + quote(f"{area} {brand}")
+
+
+WALK_M_PER_MIN = 67   # 걷는 빠르기 시속 4km
+WEEKDAYS = "월화수목금토일"
+
+
+def matching(v, brand: str) -> list[dict]:
+    """검색 결과 목록에서 브랜드(다른 표기 포함)가 맞는 장소만, 받은 순서대로."""
+    if not isinstance(v, list):
+        return []
+    return [it for it in v if isinstance(it, dict) and _has_store([it], brand)]
+
+
+def store_card(it: dict) -> dict | None:
+    """매장 하나를 지도 카드로: 이름·주소·카카오맵 지도 링크·길찾기 링크, 거리를 알면 m 와 걸어서 몇 분. 좌표가 없으면 None."""
+    name = str(it.get("place_name") or it.get("name") or "").strip()
+    x, y = str(it.get("x") or ""), str(it.get("y") or "")
+    if not (name and x and y):
+        return None
+    card = {"name": name, "address": it.get("road_address_name") or it.get("address_name") or "",
+            "map_link": f"https://map.kakao.com/link/map/{quote(name)},{y},{x}",
+            "route_link": f"https://map.kakao.com/link/to/{quote(name)},{y},{x}"}
+    if it.get("place_url"):
+        card["place_url"] = it["place_url"]
+    if isinstance(it.get("distance"), int):
+        card["distance_m"] = it["distance"]
+        card["walk_min"] = max(1, math.ceil(it["distance"] / WALK_M_PER_MIN))
+    return card
+
+
+def _card_for(stores: dict, key: str, brand: str) -> dict | None:
+    for it in matching(stores.get(key), brand):
+        c = store_card(it)
+        if c:
+            return c
+    return None
+
+
+def _card_text(c: dict) -> str:
+    walk = f", 걸어서 {c['walk_min']}분" if "walk_min" in c else ""
+    return f"{c['name']}({c['address']}{walk})" if c.get("address") else f"{c['name']}{walk}"
 
 
 def refund(face: int, balance: int | None = None) -> dict:
@@ -181,12 +223,20 @@ def plan_gift(g: dict, today: str, events: list[dict], home: str | None = None, 
             else:  # 장소 없는 일정 날의 회사·집 동네
                 text = f"{day.month}월 {day.day}일 {why}인 {area}의 {brand}에서 쓰세요. {left}"
                 content = f"{area} 가는 길 {g.get('name')} 쓰기"
-            return {**base, "plan": "쓰기", "rule": "짝짓기", "date": day.isoformat(), "area": area, "why": why,
-                    "map_link": map_link(area, brand), "text": text, "task": {"content": content, "due": day.isoformat()}}
-    return {**base, "plan": "연장 요청", "rule": "K4",
-            "text": (f"만료 전 갈 동네에 {brand} 매장이 없어요. {exp.month}월 {exp.day}일 만료 전에 선물함에서 유효기간 연장을 요청하세요. "
-                     "표준약관 기준으로 3개월 단위로 늘어나요"),
-            "task": {"content": f"{g.get('name')} 유효기간 연장 요청(선물함)", "due": exp.isoformat()}}
+            out = {**base, "plan": "쓰기", "rule": "짝짓기", "date": day.isoformat(), "area": area, "why": why,
+                   "map_link": map_link(area, brand), "text": text, "task": {"content": content, "due": day.isoformat()}}
+            card = _card_for(stores, f"{area} {brand}", brand)
+            if card:
+                out["store"] = card
+                out["text"] = text + f". 찾은 매장은 {_card_text(card)}예요"
+            return out
+    opens = max(t, exp - timedelta(days=30))   # 카카오 발행 교환권은 만료 30일 전부터 연장 신청(선물하기 안내, 12-04)
+    text = (f"만료 전 갈 동네에 {brand} 매장이 없어요. {exp.month}월 {exp.day}일 만료 전에 선물함에서 유효기간 연장을 요청하세요. "
+            "표준약관 기준으로 3개월 단위로 늘어나요")
+    if opens > t:
+        text += f". 카카오가 발행한 교환권은 {opens.month}월 {opens.day}일부터 연장 신청 버튼이 열려요"
+    return {**base, "plan": "연장 요청", "rule": "K4", "extend_opens": opens.isoformat(), "text": text,
+            "task": {"content": f"{g.get('name')} 유효기간 연장 요청(선물함)", "due": opens.isoformat()}}
 
 
 def plan_all(gifts: list[dict], today: str, events: list[dict], home: str | None = None,
@@ -195,8 +245,14 @@ def plan_all(gifts: list[dict], today: str, events: list[dict], home: str | None
     order = sorted(gifts, key=lambda g: (_d(g["expires"]), str(g.get("id"))))
     rows = [plan_gift(g, today, events, home, work, stores) for g in order]
     search = list(dict.fromkeys(k for r in rows for k in r.get("search", [])))
-    return {"today": _d(today).isoformat(), "rows": rows, "search_first": search, "source": SOURCE,
-            "footer": "연장·환불은 본인 확인이 필요해 선물함에서 직접 신청해요. 할 일은 확인을 받은 뒤 톡캘린더에 걸어요."}
+    plan = sorted(((r["date"], r["area"], r["brand"], r["name"]) for r in rows if r.get("plan") == "쓰기"))
+    schedule = [{"date": d, "weekday": WEEKDAYS[_d(d).weekday()], "area": a, "brand": b, "name": n} for d, a, b, n in plan]
+    out = {"today": _d(today).isoformat(), "rows": rows, "search_first": search, "source": SOURCE, "schedule": schedule,
+           "footer": "연장·환불은 본인 확인이 필요해 선물함에서 직접 신청해요. 할 일은 캘린더 추가 링크로 만들어 드려요."}
+    if schedule:
+        out["schedule_text"] = "이번 쓸 날: " + " / ".join(
+            f"{_d(s['date']).month}월 {_d(s['date']).day}일({s['weekday']}) {s['area']} {s['brand']} {s['name']}" for s in schedule)
+    return out
 
 
 def plan_here(gifts: list[dict], today: str, here: str, stores: dict | None = None) -> dict:
@@ -210,10 +266,21 @@ def plan_here(gifts: list[dict], today: str, here: str, stores: dict | None = No
     if unknown:
         return {"today": t.isoformat(), "here": here, "plan": "검색 필요", "search": unknown,
                 "text": "카카오맵에서 이 동네에 매장이 있는지 먼저 찾아 주세요: " + ", ".join(unknown)}
-    use = [{"id": g.get("id"), "name": g.get("name"), "brand": g["brand"].strip(), "expires": _d(g["expires"]).isoformat(),
-            "d_day": (_d(g["expires"]) - t).days, "map_link": map_link(here, g["brand"].strip())}
-           for g in live if _has_store(stores.get(f"{here} {g['brand'].strip()}"), g["brand"].strip())]
+    use = []
+    for g in live:
+        b = g["brand"].strip()
+        if not _has_store(stores.get(f"{here} {b}"), b):
+            continue
+        row = {"id": g.get("id"), "name": g.get("name"), "brand": b, "expires": _d(g["expires"]).isoformat(),
+               "d_day": (_d(g["expires"]) - t).days, "map_link": map_link(here, b)}
+        card = _card_for(stores, f"{here} {b}", b)
+        if card:
+            row["store"] = card
+        use.append(row)
     skipped = [g.get("name") for g in gifts if not (g.get("brand") or "").strip()]
     text = (f"지금 {here}에서 쓸 수 있는 쿠폰은 {len(use)}장이에요. " + ", ".join(f"{u['brand']} {u['name']} D-{u['d_day']}" for u in use)
             if use else f"지금 {here}에서 쓸 수 있는 쿠폰이 없어요")
+    cards = [f"{u['brand']}는 {_card_text(u['store'])}" for u in use if u.get("store")]
+    if cards:
+        text += ". 찾은 매장: " + ", ".join(cards)
     return {"today": t.isoformat(), "here": here, "plan": "지금 여기", "use": use, "brand_unknown": skipped, "text": text}

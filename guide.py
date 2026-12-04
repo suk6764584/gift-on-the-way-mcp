@@ -97,8 +97,14 @@ def guide(action: str, expires: str, today: str, price: int | None = None, balan
     else:
         steps = [where, "쿠폰 화면 아래쪽 「취소/환불」 버튼을 눌러요"]
         r = rules.refund(int(price), balance) if price is not None else None
-        if left >= 0:   # 유효기간 안 환불 조건은 발행사 약관마다 달라 계산하지 않는다
+        if left >= 0:   # 유효기간 안 환불 조건은 발행사 약관마다 달라 금액을 계산하지 않는다
             steps.insert(0, f"아직 {exp.month}월 {exp.day}일까지 유효기간 안이에요. 쓰거나 연장하는 편이 손해가 없어요")
+            if price and balance is not None:   # 카카오 발행 금액권 잔액 환불 수수료(선물하기 상품 화면, 12-04)
+                used = round((int(price) - int(balance)) / int(price) * 100)
+                steps.append(f"카카오가 발행한 금액권이면 {used}%를 썼으니 " + (
+                    "잔액 환불 수수료가 없어요" if used >= 60 else "60%를 넘게 쓰지 않아 잔액 환불 수수료 10%가 붙어요"))
+            else:
+                steps.append("카카오가 발행한 교환권이면 청약철회 기간이 지난 뒤 선물함에서 90% 현금 환불이나 100% 포인트 환불을 고를 수 있어요")
             steps.append("유효기간 안 환불 조건은 발행사 약관을 따라요. 아래 금액은 유효기간이 지난 뒤 반환 청구 기준이에요")
         steps.append(r["text"] if r else "상품권 금액을 알려 주면 받을 금액을 계산해요")
         if purchased:
