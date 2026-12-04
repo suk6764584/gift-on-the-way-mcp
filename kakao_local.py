@@ -4,6 +4,8 @@
 12-04: 좌표·장소 주소·거리까지 받아 매장 지도 링크와 길찾기 링크, 근처 매장(nearby)을 만든다.
 12-04 v1.2: 판정 도구(PlanGiftUse·GiftsUsableHere)도 동네 자리를 먼저 찾고 그 둘레 1km 를 가까운 순으로 찾는다(fill).
   같은 검색은 10분 동안 기억해 같은 질문에 같은 매장이 나오게 하고, 여러 동네는 동시에 찾는다. 한 번 기다리는 시간 3초.
+12-04 QA: 동네 이름을 그대로 찾으면 「신촌」이 안산자락길, 「여의도」가 한강, 「을지로」가 더그랜드롯데로 잡혀 매장이 0곳이 됐다
+  → 같은 이름의 지하철역(카테고리 SW8)을 먼저 찾고, 역 이름이 동네 이름과 맞을 때만 그 역을 자리로 쓴다(center).
 에이전트가 검색어를 바꿔 넣어 결과가 흔들리는 일을 줄이려는 것(2026-12-02 패널 QA 지적).
 API: GET https://dapi.kakao.com/v2/local/search/keyword.json?query=… , 머리 Authorization: KakaoAK <REST 키>
 """
@@ -11,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import urllib.parse
 import urllib.request
@@ -41,7 +44,8 @@ def _doc(d: dict) -> dict:
 
 
 def search(query: str, timeout: float = TIMEOUT, x: str | None = None, y: str | None = None,
-           radius: int | None = None, sort: str | None = None, size: int = 15) -> list[dict] | None:
+           radius: int | None = None, sort: str | None = None, size: int = 15,
+           category: str | None = None) -> list[dict] | None:
     """장소 목록(이름·주소·좌표·장소 주소, 중심을 주면 거리 m). 키가 없거나 실패하면 None. 성공한 결과는 10분 기억."""
     key = os.environ.get("KAKAO_REST_API_KEY")
     if not key:
@@ -53,6 +57,8 @@ def search(query: str, timeout: float = TIMEOUT, x: str | None = None, y: str | 
         q["radius"] = radius
     if sort:
         q["sort"] = sort
+    if category:
+        q["category_group_code"] = category
     url = _url() + "?" + urllib.parse.urlencode(q)
     hit = _CACHE.get(url)
     if hit and time.time() - hit[0] < _TTL:
@@ -69,17 +75,42 @@ def search(query: str, timeout: float = TIMEOUT, x: str | None = None, y: str | 
     return [dict(d) for d in docs]
 
 
-def nearby(area: str, brand: str, radius: int = NEAR_RADIUS) -> dict | None:
-    """동네 이름을 먼저 찾아 그 자리를 중심으로 브랜드 매장을 가까운 순으로. 실패하면 None, 동네를 못 찾으면 center 가 빈 값."""
-    c = search(area, size=1)
+def _core(s: str) -> str:
+    return re.sub(r"\s+", "", str(s))
+
+
+def center(area: str) -> dict | None:
+    """동네 이름의 자리. 같은 이름의 지하철역이 있으면 역(「신촌」 → 신촌역 2호선), 없으면 키워드 첫 결과.
+    실패하면 None, 못 찾으면 빈 dict."""
+    a = str(area).strip()
+    core = _core(a)
+    base = core[:-1] if core.endswith("역") else core
+    st = search(a if a.endswith("역") else a + "역", size=3, category="SW8")
+    if st is None:
+        return None
+    for d in st:
+        stem = _core(d["place_name"].split()[0]) if d["place_name"] else ""
+        stem = stem[:-1] if stem.endswith("역") else stem
+        if stem and (stem == base or stem.startswith(base) or base.endswith(stem)
+                     or (base.endswith("동") and stem == base[:-1])) and d["x"] and d["y"]:
+            return d
+    c = search(a, size=1)
     if c is None:
         return None
-    if not c or not (c[0]["x"] and c[0]["y"]):
+    return c[0] if c and c[0]["x"] and c[0]["y"] else {}
+
+
+def nearby(area: str, brand: str, radius: int = NEAR_RADIUS) -> dict | None:
+    """동네 자리(center)를 중심으로 브랜드 매장을 가까운 순으로. 실패하면 None, 동네를 못 찾으면 center 가 빈 값."""
+    c = center(area)
+    if c is None:
+        return None
+    if not c:
         return {"center": "", "docs": []}
-    docs = search(brand, x=c[0]["x"], y=c[0]["y"], radius=radius, sort="distance")
+    docs = search(brand, x=c["x"], y=c["y"], radius=radius, sort="distance")
     if docs is None:
         return None
-    return {"center": c[0]["place_name"], "docs": docs}
+    return {"center": c["place_name"], "docs": docs}
 
 
 def fill(pairs: list, stores: dict | None, radius: int = HERE_RADIUS) -> tuple[dict, list[str]]:

@@ -60,6 +60,8 @@ CLAUSES = {
                  "신유형 상품권의 미사용 부분에 대한 반환을 청구할 수 있으며, 발행자 등은 잔액(제2항의 기준에 따라 계산된 금액)의 90% 이상"
                  "(구체적인 비율은 제5조 제5항 각 호에 따름)을 반환해야 한다. 다만, 제3호의 적립금 반환은 고객이 요구하는 경우로 제한한다."),
         "rate_clause": "제5조 ⑤ 각 호(5만원 이하 90%, 5만원 초과 95%, 적립금 100%)",
+        "rate_text": ("제5조 ⑤ 각 호: 1. 5만원 이하의 상품권의 경우 90% 2. 5만원 초과의 상품권의 경우 95% "
+                      "3. 포인트, 마일리지 등 적립금 환불의 경우 100% (단, 적립금 제도를 운영하는 경우에 한정함)"),
         "source": FTC_URL, "checked": CHECKED,
     },
 }
@@ -80,11 +82,56 @@ def gift_rule(topic: str) -> dict:
     return out
 
 
-def guide(action: str, expires: str, today: str, price: int | None = None, balance: int | None = None,
-          purchased: str | None = None, kind: str | None = None) -> dict:
-    """선물함에서 연장·환불을 직접 하는 순서와 기한. 대신 처리하지 않는다. kind 가 표준약관 적용 밖이면 비율·단위를 말하지 않는다."""
-    t = rules._d(today)
-    exp = rules._d(expires, t)
+def _nodate(action: str, t, price, balance, purchased, expired) -> dict:
+    """유효기간 날짜를 모를 때(12-04 QA 「쿠폰 연장하는 법 알려줘」 「유효기간 안 지난 금액권 3만원 썼어, 수수료 있어?」).
+    expired: 지났으면 True, 안 지났으면 False, 모르면 None."""
+    where = "카카오톡 > 선물하기 > 선물함 > 받은 선물에서 그 쿠폰을 열어요"
+    switched = None
+    if action == "연장" and expired:
+        action, switched = "환불", "유효기간이 지나 연장은 할 수 없어요. 연장은 유효기간 안에서만 돼요. 대신 반환을 청구할 수 있어요"
+    if action == "연장":
+        steps = [where, "쿠폰 화면 아래쪽 「유효기간 연장」 버튼을 눌러요",
+                 "연장은 유효기간 마지막 날까지만 요청할 수 있어요. 표준약관 기준으로 3개월 단위로 늘어나요",
+                 "카카오가 발행한 교환권은 유효기간 만료 30일 전부터 선물함에서 연장을 신청할 수 있어요",
+                 "시즌·프로모션 상품처럼 발행사 약관에 연장 불가라고 적힌 상품은 연장되지 않을 수 있어요",
+                 "유효기간 마지막 날을 알려 주면 언제까지 요청해야 하는지 날짜로 알려 드려요"]
+        return {"action": "연장", "deadline": None, "steps": steps, "rule": gift_rule("연장")["clause"]}
+    steps = [where, "쿠폰 화면 아래쪽 「취소/환불」 버튼을 눌러요"]
+    r = rules.refund(int(price), balance) if price else None
+    if expired is not True:   # 유효기간 안이거나 모름
+        if price and balance is not None:
+            used = round((int(price) - int(balance)) / int(price) * 100)
+            steps.append(f"유효기간 안이라면 카카오가 발행한 금액권은 {used}%를 썼으니 " + (
+                "잔액 환불 수수료가 없어요" if used >= 60 else "60%를 넘게 쓰지 않아 잔액 환불 수수료 10%가 붙어요"))
+        steps.append("유효기간 안이라면 카카오가 발행한 교환권은 청약철회 기간이 지난 뒤 90% 현금 환불이나 100% 포인트 환불을 고를 수 있어요")
+        steps.append("유효기간 안 환불 조건은 발행사 약관을 따라요")
+    if expired is not False:  # 지났거나 모름
+        steps.append(("유효기간이 지났다면 " if expired is None else "")
+                     + (r["text"] if r else "구매일로부터 5년까지 반환을 청구할 수 있어요. 상품권 금액을 알려 주면 받을 금액을 계산해요"))
+    if expired is not False:
+        steps.append("반환 청구는 구매일로부터 5년까지예요. 구매일을 알려 주면 날짜로 알려 드려요")
+    steps.append("유효기간 마지막 날을 알려 주면 기한을 날짜로 알려 드려요")
+    if switched:
+        steps.insert(0, switched)
+    return {"action": "환불", "deadline": None, "refund": r if expired else None,
+            "refund_after_expiry": r if expired is not True else None, "steps": steps, "rule": gift_rule("반환")["clause"]}
+
+
+def guide(action: str, expires: str | None, today: str | None, price: int | None = None, balance: int | None = None,
+          purchased: str | None = None, kind: str | None = None, expired: bool | None = None) -> dict:
+    """선물함에서 연장·환불을 직접 하는 순서와 기한. 대신 처리하지 않는다. kind 가 표준약관 적용 밖이면 비율·단위를 말하지 않는다.
+    expires 를 모르면 순서만(expired 로 지났는지 안 지났는지를 받음)."""
+    t = rules._d(today) if today else rules.datetime.now(rules.KST).date()
+    action = (action or "").strip()
+    if action not in ("연장", "환불"):
+        raise rules.InputError("action 은 연장 또는 환불")
+    if not expires and not rules.excluded({"kind": kind}):
+        out = _nodate(action, t, price, balance, purchased, expired)
+        out["text"] = " ".join(x.rstrip(".") + "." for x in out["steps"])
+        out["note"] = "연장·환불은 본인 확인이 필요해 선물함에서 직접 신청해요. 버튼 이름은 앱 버전에 따라 다를 수 있어요. " + NOTE
+        out["source"] = [KAKAO_GIFT_URL, KAKAO_PR_URL, FTC_URL]
+        return out
+    exp = rules._d(expires, t) if expires else t
     left = (exp - t).days
     action = (action or "").strip()
     if action not in ("연장", "환불"):
@@ -94,7 +141,7 @@ def guide(action: str, expires: str, today: str, price: int | None = None, balan
     if ex:
         steps = [where, "쿠폰 화면의 유의사항에서 연장과 환불 조건을 확인해요",
                  f"이 쿠폰은 {rules.EXCLUDED[ex]}이라 표준약관이 적용되지 않아요. 연장과 환불은 발행사 약관을 따라요"]
-        if action == "연장" and left >= 0:
+        if action == "연장" and left >= 0 and expires:
             steps.append(f"연장을 받아 준다면 {exp.month}월 {exp.day}일 유효기간 마지막 날 안에 요청해야 해요")
         out = {"action": action, "d_day": left, "excluded": ex, "refund": None, "steps": steps,
                "rule": gift_rule("적용 범위")["clause"]}

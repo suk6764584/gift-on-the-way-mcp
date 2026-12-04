@@ -124,6 +124,21 @@ def online(brand: str) -> bool:
     return any(_norm(x) in forms for x in ONLINE)
 
 
+def label(brand: str | None, name: str | None) -> str:
+    """보여 줄 쿠폰 이름. 이름이 브랜드로 시작하면 이름만(「이디야 이디야 쿠폰」 막기), 이름이 없으면 「브랜드 쿠폰」."""
+    b, n = (brand or "").strip(), (name or "").strip()
+    if not n:
+        return f"{b} 쿠폰" if b else "쿠폰"
+    if not b or any(_norm(n).startswith(f) for f in brand_forms(b) if f):
+        return n
+    return f"{b} {n}"
+
+
+def app_use(g: dict) -> bool:
+    """매장이 아니라 앱·누리집에서 쓰는 쿠폰(배민 같은 앱 쿠폰, 버스·기차 같은 운송 이용권)."""
+    return online(g.get("brand") or "") or online(g.get("name") or "") or excluded(g) == "운송"
+
+
 def excluded(g: dict) -> str | None:
     """표준약관 제3조 ① 적용 제외 종류. 사용자가 말한 kind 가 먼저, 아니면 이름으로 운송·통신만 알아봄."""
     k = str(g.get("kind") or "").strip()
@@ -249,7 +264,9 @@ def plan_gift(g: dict, today: str, events: list[dict], home: str | None = None, 
     brand = (g.get("brand") or "").strip()
     stores = stores or {}
     ex = excluded(g)
-    base = {"id": g.get("id"), "name": g.get("name"), "brand": brand, "expires": exp.isoformat(), "d_day": dday}
+    lab = label(brand, g.get("name"))
+    base = {"id": g.get("id"), "name": g.get("name") or lab, "brand": brand, "label": lab,
+            "expires": exp.isoformat(), "d_day": dday}
     if ex:
         base["excluded"] = ex
 
@@ -258,7 +275,7 @@ def plan_gift(g: dict, today: str, events: list[dict], home: str | None = None, 
             return {**base, "plan": "발행사 약관 확인", "rule": "K0",
                     "text": (f"만료된 지 {-dday}일 지났어요. 이 쿠폰은 {EXCLUDED[ex]}이라 표준약관이 적용되지 않아요. "
                              "돌려받을 수 있는지는 발행사 약관을 따라요. 선물함에서 쿠폰 화면의 유의사항을 확인하세요"),
-                    "task": {"content": f"{g.get('name')} 환불 조건 확인(선물함 쿠폰 유의사항)", "due": t.isoformat()}}
+                    "task": {"content": f"{lab} 환불 조건 확인(선물함 쿠폰 유의사항)", "due": t.isoformat()}}
         bought = g.get("purchased")
         if bought:
             b = _d(bought, t, past=True)
@@ -277,22 +294,25 @@ def plan_gift(g: dict, today: str, events: list[dict], home: str | None = None, 
         if g.get("price") is None:
             return {**base, "plan": "반환 청구", "rule": "K1", "refund": None, "claim_until": until,
                     "text": f"만료된 지 {-dday}일 지났어요. 상품권 금액을 알려 주면 돌려받을 금액을 계산해요. {until_text}",
-                    "task": {"content": f"{g.get('name')} 반환 청구(선물함 > 환불)", "due": t.isoformat()}}
+                    "task": {"content": f"{lab} 반환 청구(선물함 > 환불)", "due": t.isoformat()}}
         r = refund(int(g["price"]), g.get("balance"))
         return {**base, "plan": "반환 청구", "rule": "K1·K2", "refund": r, "claim_until": until,
                 "text": f"만료된 지 {-dday}일 지났어요. {r['text']}. {until_text}",
-                "task": {"content": f"{g.get('name')} 반환 청구(선물함 > 환불)", "due": t.isoformat()}}
+                "task": {"content": f"{lab} 반환 청구(선물함 > 환불)", "due": t.isoformat()}}
+
+    if app_use(g):   # 앱·누리집에서 쓰는 쿠폰은 동네를 고르지 않는다(브랜드를 몰라도 KTX 같은 이름이면)
+        due = max(t, exp - timedelta(days=3))
+        where = f"{brand} 앱이나 누리집" if brand else "앱이나 누리집"
+        text = (f"{lab}{_jo(lab, '은', '는')} {where}에서 쓰는 쿠폰이라 동네와 상관없이 쓸 수 있어요. "
+                f"{exp.month}월 {exp.day}일 만료 전에 쓰세요. {_left(dday)}")
+        if ex:
+            text += f". {EXCLUDED[ex]}이라 표준약관이 적용되지 않아 연장과 환불은 발행사 약관을 따라요"
+        return {**base, "plan": "앱에서 쓰기", "rule": "K0" if ex else "-", "date": due.isoformat(), "text": text,
+                "task": {"content": f"{where}에서 {lab} 쓰기", "due": due.isoformat()}}
 
     if not brand:
         return {**base, "plan": "사용처 확인", "rule": "-",
                 "text": "브랜드를 알 수 없는 쿠폰이에요. 선물함에서 사용처를 확인해 알려 주세요. 예: 「그 쿠폰은 스타벅스 거야」"}
-
-    if online(brand):   # 앱에서 쓰는 쿠폰은 동네를 고르지 않는다
-        due = max(t, exp - timedelta(days=3))
-        return {**base, "plan": "앱에서 쓰기", "rule": "-", "date": due.isoformat(),
-                "text": (f"{brand} 쿠폰은 앱에서 쓰는 쿠폰이라 동네와 상관없이 쓸 수 있어요. "
-                         f"{exp.month}월 {exp.day}일 만료 전에 {brand} 앱에서 쓰세요. {_left(dday)}"),
-                "task": {"content": f"{brand} 앱에서 {g.get('name')} 쓰기", "due": due.isoformat()}}
 
     # 후보: 만료 전 날짜순 일정 동네 → 마지막으로 회사·집 동네(만료일까지)
     cands = []
@@ -315,18 +335,19 @@ def plan_gift(g: dict, today: str, events: list[dict], home: str | None = None, 
                 "text": "카카오맵에서 이 동네에 매장이 있는지 먼저 찾아 주세요: " + ", ".join(unknown) + ". " + ASK_STORE}
     for day, area, why, fallback in cands:
         if _has_store(stores.get(f"{area} {brand}"), brand):
-            left = _left(dday)
+            left = _left(dday) if day == t else (
+                "그날이 만료일이에요" if day == exp else f"오늘 기준 만료까지 {dday}일 남았어요")
             if fallback:
                 head = (f"만료 전 일정이 있는 동네에는 {brand} 매장이 없어요. " if any(not fb for *_, fb in cands)
                         else "만료 전 일정에 갈 동네가 없어요. ")
                 text = head + f"{why}인 {area}의 {brand}에서 {exp.month}월 {exp.day}일 만료일까지 쓰세요"
-                content = f"{area} {brand}에서 {g.get('name')} 쓰기"
+                content = f"{area} {brand}에서 {lab} 쓰기"
             elif why.endswith(" 장소"):
                 text = f"{day.month}월 {day.day}일 {why[:-3]}에 가는 {area}의 {brand}에서 쓰세요. {left}"
-                content = f"{area} 가는 길 {g.get('name')} 쓰기"
+                content = f"{area} 가는 길 {lab} 쓰기"
             else:  # 장소 없는 일정 날의 회사·집 동네
                 text = f"{day.month}월 {day.day}일 {why}인 {area}의 {brand}에서 쓰세요. {left}"
-                content = f"{area} 가는 길 {g.get('name')} 쓰기"
+                content = f"{area} 가는 길 {lab} 쓰기"
             task = {"content": content, "due": day.isoformat(), "place": area}
             out = {**base, "plan": "쓰기", "rule": "짝짓기", "date": day.isoformat(), "area": area, "why": why,
                    "map_link": map_link(area, brand), "text": text, "task": task}
@@ -344,7 +365,7 @@ def plan_gift(g: dict, today: str, events: list[dict], home: str | None = None, 
     if opens > t:
         text += f". 카카오가 발행한 교환권은 {opens.month}월 {opens.day}일부터 연장 신청 버튼이 열려요"
     return {**base, "plan": "연장 요청", "rule": "K0" if ex else "K4", "extend_opens": opens.isoformat(), "text": text,
-            "task": {"content": f"{g.get('name')} 유효기간 연장 요청(선물함)", "due": opens.isoformat()}}
+            "task": {"content": f"{lab} 유효기간 연장 요청(선물함)", "due": opens.isoformat()}}
 
 
 def plan_all(gifts: list[dict], today: str, events: list[dict], home: str | None = None,
@@ -355,26 +376,27 @@ def plan_all(gifts: list[dict], today: str, events: list[dict], home: str | None
     rows = [plan_gift(g, today, events, home, work, stores) for g in order]
     search = list(dict.fromkeys(k for r in rows for k in r.get("search", [])))
     pairs = list({p[0]: p for r in rows for p in r.get("search_pairs", [])}.values())
-    plan = sorted(((r["date"], r["area"], r["brand"], r["name"]) for r in rows if r.get("plan") == "쓰기"))
-    schedule = [{"date": d, "weekday": WEEKDAYS[_d(d).weekday()], "area": a, "brand": b, "name": n} for d, a, b, n in plan]
+    plan = sorted(((r["date"], r["area"], r["brand"], r["label"]) for r in rows if r.get("plan") == "쓰기"))
+    schedule = [{"date": d, "weekday": WEEKDAYS[_d(d).weekday()], "area": a, "brand": b, "label": n} for d, a, b, n in plan]
     out = {"today": t.isoformat(), "rows": rows, "search_first": search, "source": SOURCE, "schedule": schedule,
            "footer": "연장·환불은 본인 확인이 필요해 선물함에서 직접 신청해요. 할 일은 캘린더 추가 링크로 만들어 드려요."}
     if pairs:
         out["search_pairs"] = pairs
     if schedule:
         out["schedule_text"] = "이번 쓸 날: " + " / ".join(
-            f"{_d(s['date']).month}월 {_d(s['date']).day}일({s['weekday']}) {s['area']} {s['brand']} {s['name']}" for s in schedule)
+            f"{_d(s['date']).month}월 {_d(s['date']).day}일({s['weekday']}) {s['area']} {s['label']}" for s in schedule)
     return out
 
 
 def plan_here(gifts: list[dict], today: str, here: str, stores: dict | None = None) -> dict:
-    """「지금 ○○인데 쓸 쿠폰 있어?」 캘린더 없이 지금 동네에서 바로 쓸 쿠폰(만료 가까운 순). 만료된 쿠폰과 앱 쿠폰은 따로 알린다."""
+    """「지금 ○○인데 쓸 쿠폰 있어?」 캘린더 없이 지금 동네에서 바로 쓸 쿠폰(만료 가까운 순).
+    매장을 못 찾은 쿠폰, 앱 쿠폰, 만료된 쿠폰도 따로 알린다(12-04 QA: 빠진 쿠폰을 말하지 않아 에이전트가 따로 찾음)."""
     t = _d(today)
     stores = stores or {}
     order = sorted(gifts, key=lambda g: (_d(g["expires"], t), str(g.get("id"))))
-    live = [g for g in order if _d(g["expires"], t) >= t and (g.get("brand") or "").strip()]
-    apps = [g for g in live if online(g["brand"])]
-    shops = [g for g in live if not online(g["brand"])]
+    live = [g for g in order if _d(g["expires"], t) >= t]
+    apps = [g for g in live if app_use(g)]
+    shops = [g for g in live if not app_use(g) and (g.get("brand") or "").strip()]
     unknown = list(dict.fromkeys(f"{here} {g['brand'].strip()}" for g in shops
                                  if f"{here} {g['brand'].strip()}" not in stores))
     if unknown:
@@ -382,36 +404,50 @@ def plan_here(gifts: list[dict], today: str, here: str, stores: dict | None = No
                       for g in shops if f"{here} {g['brand'].strip()}" in unknown}.values())
         return {"today": t.isoformat(), "here": here, "plan": "검색 필요", "search": unknown, "search_pairs": pairs,
                 "text": "카카오맵에서 이 동네에 매장이 있는지 먼저 찾아 주세요: " + ", ".join(unknown) + ". " + ASK_STORE}
-    use = []
+
+    def row(g):
+        b, exp = (g.get("brand") or "").strip(), _d(g["expires"], t)
+        return {"id": g.get("id"), "name": g.get("name") or label(b, None), "brand": b, "label": label(b, g.get("name")),
+                "expires": exp.isoformat(), "d_day": (exp - t).days}
+
+    use, none = [], []
     for g in shops:
         b = g["brand"].strip()
+        r = row(g)
         if not _has_store(stores.get(f"{here} {b}"), b):
+            none.append(r)
             continue
-        exp = _d(g["expires"], t)
-        row = {"id": g.get("id"), "name": g.get("name"), "brand": b, "expires": exp.isoformat(),
-               "d_day": (exp - t).days, "map_link": map_link(here, b)}
+        r["map_link"] = map_link(here, b)
         card = _card_for(stores, f"{here} {b}", b)
         if card:
-            row["store"] = card
-        use.append(row)
-    app_rows = [{"id": g.get("id"), "name": g.get("name"), "brand": g["brand"].strip(),
-                 "expires": _d(g["expires"], t).isoformat(), "d_day": (_d(g["expires"], t) - t).days} for g in apps]
+            r["store"] = card
+        use.append(r)
+    app_rows = [row(g) for g in apps]
     expired = [plan_gift(g, today, [], stores={}) for g in order if _d(g["expires"], t) < t]
-    skipped = [g.get("name") for g in gifts if not (g.get("brand") or "").strip() and _d(g["expires"], t) >= t]
-    text = (f"지금 {here}에서 쓸 수 있는 쿠폰은 {len(use)}장이에요. " + ", ".join(f"{u['brand']} {u['name']} D-{u['d_day']}" for u in use)
+    skipped = [g.get("name") for g in live if not app_use(g) and not (g.get("brand") or "").strip()]
+    text = (f"지금 {here}에서 쓸 수 있는 쿠폰은 {len(use)}장이에요. " + ", ".join(f"{u['label']} D-{u['d_day']}" for u in use)
             if use else f"지금 {here}에서 쓸 수 있는 쿠폰이 없어요")
-    cards = [f"{u['brand']}{_jo(u['brand'], '은', '는')} {_card_text(u['store'])}" for u in use if u.get("store")]
+    seen, cards = set(), []
+    for u in use:   # 같은 브랜드 쿠폰이 여러 장이면 매장은 한 번만
+        if u.get("store") and u["brand"] not in seen:
+            seen.add(u["brand"])
+            cards.append(f"{u['brand']}{_jo(u['brand'], '은', '는')} {_card_text(u['store'])}")
     if cards:
         text += ". 찾은 매장: " + ", ".join(cards)
+    if none:
+        text += (". 이 동네에서 매장을 찾지 못한 쿠폰: " + ", ".join(f"{n['label']} D-{n['d_day']}" for n in none))
+        if any(n["d_day"] <= 3 for n in none):
+            text += ". 만료가 가까우면 다른 동네 매장을 찾거나 연장을 요청하세요"
     if app_rows:
         text += ". 앱에서 쓰는 쿠폰은 동네와 상관없이 쓸 수 있어요: " + ", ".join(
-            f"{a['brand']} {a['name']} D-{a['d_day']}" for a in app_rows)
+            f"{a['label']} D-{a['d_day']}" for a in app_rows)
     for r in expired:
-        who = " ".join(x for x in (r.get("brand"), r.get("name")) if x)
         e = _d(r["expires"])
         rest = r["text"].split("지났어요. ", 1)[-1]
-        text += f". {who}{_jo(who, '은', '는')} {e.month}월 {e.day}일에 만료돼 여기서 쓸 수 없어요. {rest}"
+        text += f". {r['label']}{_jo(r['label'], '은', '는')} {e.month}월 {e.day}일에 만료돼 여기서 쓸 수 없어요. {rest}"
     out = {"today": t.isoformat(), "here": here, "plan": "지금 여기", "use": use, "brand_unknown": skipped, "text": text}
+    if none:
+        out["not_here"] = none
     if app_rows:
         out["app"] = app_rows
     if expired:

@@ -24,7 +24,7 @@ import rules  # noqa: E402
 
 PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"]
 NAME = "가는 길 쿠폰"
-SERVER_INFO = {"name": "gift-on-the-way", "title": NAME, "version": "0.5.0"}
+SERVER_INFO = {"name": "gift-on-the-way", "title": NAME, "version": "0.6.0"}
 DESCRIPTION = (
     "선물함 쿠폰을 보면서 「이번 주에 갈 일 있겠지」 하다가 날짜를 넘긴 적 있나요? "
     "만료 30일 전부터 알림이 오지만 쓸 날과 장소는 여전히 내가 정해야 하죠. "
@@ -58,7 +58,7 @@ _GIFT = {
     "description": "쿠폰 하나. 사용자가 말한 값만 넣고 모르는 값은 넣지 않습니다.",
     "properties": {
         "id": {"type": "string", "description": "선물 식별자(없으면 순번)"},
-        "name": {"type": "string", "description": "상품명. 예: 아메리카노 T"},
+        "name": {"type": "string", "description": "상품명. 예: 아메리카노 T. 모르면 묻지 말고 넣지 않음(서버가 「브랜드 쿠폰」으로 부름)"},
         "brand": {"type": "string", "description": "브랜드·사용처. 예: 스타벅스. 모르면 넣지 않음"},
         "expires": {"type": "string", "description": ("유효기간 마지막 날. 2026-12-04 꼴. 사용자가 연도를 말하지 않았으면 "
                                                       "12-04 처럼 월-일만 넣으면 서버가 기준 날짜로 연도를 채움")},
@@ -70,7 +70,7 @@ _GIFT = {
                                  "(친구가 사서 보낸 선물은 아님). 버스·기차 이용권은 「운송」, 통신 이용권은 「통신」, "
                                  "특정 영화·공연 관람권은 「특정 공연·영화 관람권」. 사용자가 말한 경우만 넣음")},
     },
-    "required": ["name", "expires"],
+    "required": ["expires"],
 }
 _STORES = {
     "type": "object",
@@ -97,12 +97,12 @@ TOOLS = [
             "- 선물 추천·구매·상품 검색은 다루지 않음\n\n"
             "# 입력 만들기(순서대로)\n"
             "1. today: 사용자가 기준 날짜를 말하면 그 날짜, 아니면 오늘 날짜\n"
-            "2. gifts: 사용자가 말한 쿠폰. 쿠폰을 말하지 않았으면 이 도구를 부르지 말고 쓸 쿠폰의 브랜드·이름·유효기간을 말해 달라고 물음\n"
+            "2. gifts: 사용자가 말한 쿠폰. 브랜드와 유효기간만 있으면 바로 부름(상품명은 몰라도 됨). 쿠폰을 말하지 않았으면 브랜드와 유효기간을 물음\n"
             "3. events: 사용자가 말한 일정마다 date·title·place. 장소가 없으면 place 를 넣지 않음. 일정이 없으면 빈 목록\n"
             "4. home·work: 사용자가 말한 동네만. 추측하지 않음\n"
             "5. stores: 처음엔 비워 둠\n\n"
             "# 결과 다루기\n"
-            "- search_first 가 있으면 서버가 매장을 찾지 못한 것. 그 동네에 매장이 있는지 사용자에게 묻거나 stores 에 찾은 결과를 넣어 다시 호출\n"
+            "- search_first 가 있으면 서버가 매장을 찾지 못한 것. 그 동네에 매장이 있는지 사용자에게 묻고 답을 stores 에 true/false 로 넣어 다시 호출\n"
             "- plan 이 \"동네 필요\"면 자주 가는 동네 2곳을, \"사용처 확인\"이면 쿠폰 사용처를 사용자에게 물음. text 의 예문을 그대로 보여 줌\n"
             "- plan 이 \"앱에서 쓰기\"면 매장을 찾지 않는 앱 쿠폰, \"발행사 약관 확인\"이면 표준약관 적용 밖이라 비율을 말하지 않음\n"
             "- 줄마다 text 를 고치지 않고 그대로 보여 주고 map_link 가 있으면 함께 보여 줌\n"
@@ -142,11 +142,11 @@ TOOLS = [
             "- 이번 주 쓸 날을 정하는 일은 PlanGiftUse\n\n"
             "# 입력\n"
             "1. today: 사용자가 기준 날짜를 말하면 그 날짜, 아니면 오늘 날짜\n"
-            "2. gifts: 사용자가 말한 쿠폰. 쿠폰을 말하지 않았으면 이 도구를 부르지 말고 쓸 쿠폰의 브랜드·이름·유효기간을 말해 달라고 물음\n"
+            "2. gifts: 사용자가 말한 쿠폰. 브랜드와 유효기간만 있으면 바로 부름(상품명은 몰라도 됨). 쿠폰을 말하지 않았으면 브랜드와 유효기간을 물음\n"
             "3. here: 사용자가 말한 동네 그대로\n"
             "4. stores: 비워 둠. search 가 오면 서버가 매장을 찾지 못한 것이니 사용자에게 그 동네에 매장이 있는지 물음\n\n"
             "# 결과\n"
-            "- text 를 그대로 보여 줌. 만료된 쿠폰(expired)의 반환 안내와 앱에서 쓰는 쿠폰(app)도 text 에 들어 있음. "
+            "- text 를 그대로 보여 줌. 이 동네에서 매장을 못 찾은 쿠폰(not_here), 앱에서 쓰는 쿠폰(app), 만료된 쿠폰(expired)의 반환 안내도 text 에 들어 있음. "
             "브랜드를 모르는 쿠폰(brand_unknown)은 사용처를 물음\n"
             "- use 줄에 store 가 있으면 store.map_link(지도)와 store.route_link(길찾기)를 함께 보여 줌"
         ),
@@ -194,7 +194,8 @@ TOOLS = [
             "- 금액만 물으면 CalcExpiredGiftRefund\n\n"
             "# 입력\n"
             "- action: 연장 또는 환불. 유효기간이 지난 쿠폰에 연장을 물으면 환불 안내로 바뀜\n"
-            "- expires·today 는 PlanGiftUse 와 같은 값, price·purchased 는 아는 것만\n\n"
+            "- expires·today 는 PlanGiftUse 와 같은 값, price·balance·purchased 는 아는 것만\n"
+            "- 유효기간 날짜를 모르면 expires 를 비우고 부름(순서만 안내). 사용자가 「지났어」 「안 지났어」라고 했으면 expired 에 true/false\n\n"
             "# 결과\n"
             "- steps 를 순서대로 보여 주고 버튼 이름은 앱 버전에 따라 다를 수 있다는 note 를 함께 전함"
         ),
@@ -206,8 +207,9 @@ TOOLS = [
                            "price": {"type": "integer", "description": "상품권 금액(원). 모르면 넣지 않음"},
                            "balance": {"type": "integer", "description": "금액권 잔액(원). 모르면 넣지 않음"},
                            "purchased": {"type": "string", "description": "구매일. 모르면 넣지 않음"},
+                           "expired": {"type": "boolean", "description": "유효기간 날짜를 모를 때만: 지났으면 true, 안 지났으면 false"},
                            "kind": _GIFT["properties"]["kind"]},
-            "required": ["action", "expires", "today"],
+            "required": ["action"],
         },
         "annotations": _RO,
     },
@@ -221,7 +223,8 @@ TOOLS = [
             "# 호출하지 않음\n"
             "- 금액 계산은 CalcExpiredGiftRefund, 신청 순서는 GuideExtendOrRefund\n\n"
             "# 결과\n"
-            "- text 를 따옴표로 그대로 인용하고 clause·source·checked 를 함께 보여 줌. 요약하거나 고쳐 쓰지 않음"
+            "- text 를 따옴표로 그대로 인용하고 clause·source·checked 를 함께 보여 줌. 요약하거나 고쳐 쓰지 않음\n"
+            "- 반환 비율(90·95·100%)의 근거를 물으면 rate_text(제5조 ⑤ 각 호 원문)도 함께 인용"
         ),
         "inputSchema": {
             "type": "object",
@@ -370,9 +373,9 @@ def call_tool(name: str, args: dict) -> dict:
             r = rules.refund(int(args["face"]), args.get("balance"))
             return {**r, "source": rules.SOURCE, "note": guide.NOTE}
         if name == "GuideExtendOrRefund":
-            _need(args, "action", "expires", "today")
-            return guide.guide(args["action"], args["expires"], args["today"], args.get("price"),
-                               args.get("balance"), args.get("purchased"), args.get("kind"))
+            _need(args, "action")
+            return guide.guide(args["action"], args.get("expires"), args.get("today"), args.get("price"),
+                               args.get("balance"), args.get("purchased"), args.get("kind"), args.get("expired"))
         if name == "GetGiftRule":
             _need(args, "topic")
             return guide.gift_rule(args["topic"])
