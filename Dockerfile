@@ -4,5 +4,7 @@
 FROM python:3.12-slim
 WORKDIR /app
 COPY server.py rules.py guide.py kakao_local.py life.py playmcp.py ./
+# 시연용 예시 쿠폰 넷을 선물함 쿠폰에 덧붙임(답에 「시연용 예시」 표시, 빌더 환경 변수 DEMO_COUPONS=0 이면 끔)
+ENV DEMO_COUPONS=1
 EXPOSE 8000
 CMD ["python", "-I", "server.py", "--host", "0.0.0.0", "--port", "8000"]

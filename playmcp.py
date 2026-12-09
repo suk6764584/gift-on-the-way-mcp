@@ -219,7 +219,7 @@ def _pick(d: dict, *keys):
             return low[k.lower()]
     for k in keys:   # 이름 일부만 같아도
         for lk, v in low.items():
-            if k.lower() in lk and v not in (None, "") and not isinstance(v, (dict, list, bool)):
+            if k.lower() in lk and "sender" not in lk and v not in (None, "") and not isinstance(v, (dict, list, bool)):
                 return v
     return None
 

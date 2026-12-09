@@ -22,6 +22,8 @@
 
 환경 변수 `PLAYMCP_REFRESH_TOKEN`(PlayMCP refresh 토큰)이 있으면 서버가 카카오 공식 MCP(PlayMCP 게이트웨이 https://playmcp.kakao.com/mcp)로 그 계정의 카카오톡 선물함과 톡캘린더를 읽고, 사용자가 동의하면 톡캘린더에 일정·할 일을 넣습니다. 액세스 토큰은 12시간, refresh 토큰은 쓸 때마다 새것으로 바뀌어 서버가 최신 토큰을 `PLAYMCP_STATE`(기본 /tmp/playmcp_state.json)에 두고 갱신합니다. 토큰이 없거나 끊기면 쿠폰과 일정을 말로 받습니다. 톡캘린더 일정 응답에는 장소가 없어 일정 제목에 든 역·동네 이름(같은 이름의 지하철역이 있을 때만)을 장소로 씁니다.
 
+환경 변수 `DEMO_COUPONS=1`(Dockerfile 기본값)이면 시연용 예시 쿠폰 4장과 예시 일정 3개를 덧붙입니다. 답에는 늘 「시연용 예시」라고 적고 실제 선물함·톡캘린더와 섞어 보이지 않게 표시합니다. 끄려면 `DEMO_COUPONS=0`.
+
 ## Docker
 
     docker build -t gift-on-the-way .
