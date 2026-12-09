@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import os
 import json
+import re
 import sys
 from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -32,7 +33,7 @@ import rules  # noqa: E402
 
 PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"]
 NAME = "가는 길 쿠폰"
-SERVER_INFO = {"name": "gift-on-the-way", "title": NAME, "version": "0.9.3"}
+SERVER_INFO = {"name": "gift-on-the-way", "title": NAME, "version": "0.9.4"}
 DESCRIPTION = (
     "선물함 쿠폰을 보면서 「이번 주에 갈 일 있겠지」 하다가 날짜를 넘긴 적 있나요? "
     "만료 30일 전부터 알림이 오지만 쓸 날과 장소는 여전히 내가 정해야 하죠. "
@@ -697,8 +698,20 @@ def _brief(args: dict) -> dict:
         return {**out, "reason": reason} if reason else out
     gifts = real + demo
     told = {rules._norm(k): str(v).strip() for k, v in (args.get("brands") or {}).items() if str(v).strip()}
-    for g in gifts:   # 사용자가 알려 준 사용처(키는 쿠폰 이름 그대로)
-        b = told.get(rules._norm(g.get("name", ""))) or told.get(rules._norm(g.get("id", "")))
+
+    def _told(g: dict) -> str | None:
+        """사용자가 알려 준 사용처. 키는 쿠폰 이름 그대로가 먼저, 없으면 이름 일부(12-09 Playground: 「츄파춥스는 GS25야」가
+        「농심)츄파춥스」에 붙지 않음). 제조사 머리(「농심)」)를 뗀 이름이 키에 들어 있거나 두 글자 이상 키가 이름에 들어 있으면 같은 쿠폰."""
+        nm = rules._norm(g.get("name", ""))
+        b = told.get(nm) or told.get(rules._norm(g.get("id", "")))
+        if b or not nm:
+            return b
+        core = re.sub(r"^[^()]{1,10}\)", "", nm)
+        hit = [v for k, v in told.items() if (len(k) >= 2 and k in nm) or (len(core) >= 2 and core in k)]
+        return hit[0] if len(set(hit)) == 1 else None   # 두 쿠폰에 걸치는 짧은 키처럼 갈리면 붙이지 않음
+
+    for g in gifts:   # 사용자가 알려 준 사용처
+        b = _told(g)
         if b and not g.get("brand"):
             g["brand"] = b
     pending = playmcp.refund_pending() if connected else None
@@ -762,6 +775,7 @@ def _brief(args: dict) -> dict:
         lines.append(f"유효기간을 못 읽은 쿠폰: {', '.join(nodate)}. 유효기간을 알려 주세요")
     tasks = [r["task"] for r in plan.get("rows", []) if r.get("task")]
     if tasks:
+        lines.append("")   # 앞 줄(사용처 물음)과 붙어 보이지 않게 빈 줄
         lines.append(f"할 일 {len(tasks)}개를 톡캘린더에 넣어 드릴까요?")
     nob = [rules.label("", g.get("name")) for g in gifts if not g.get("brand")]
     # 결과를 짧게(12-09 Playground: 쿠폰 다섯 장 브리핑이 길어 빌더에서 잘림 → 에이전트가 츄파춥스 판정을 못 봄).
@@ -797,7 +811,10 @@ def _add_calendar(tasks, confirmed) -> dict:
     같은 날 같은 내용이 이미 있으면 넣지 않는다. 연결이 없거나 실패하면 캘린더 추가 링크로 돌린다."""
     if not isinstance(tasks, list) or not tasks:
         raise ToolError("tasks 가 없어요. BriefMyCoupons·PlanGiftUse 결과의 task 를 넣어 주세요")
-    now = rules.datetime.now(rules.KST).date()
+    now_dt = rules.datetime.now(rules.KST)
+    now = now_dt.date()
+    # 할 일 알림: 그날 오전 9시. 오늘 할 일인데 9시가 지났으면 지금부터 한 시간 뒤(12-09 Playground: 17시에 「오늘 오전 9시 알림」)
+    later = _hm(f"{now_dt.hour:02d}:{now_dt.minute:02d}", 60) if now_dt.hour * 60 + now_dt.minute >= 9 * 60 - 5 else "09:00"
     items, past = [], []
     for it in tasks:
         content = str(it.get("content") or "").strip()
@@ -808,6 +825,8 @@ def _add_calendar(tasks, confirmed) -> dict:
             past.append(content)
             continue
         x = {"content": content, "due": due.isoformat()}
+        if not it.get("time"):
+            x["alarm"] = later if due == now else "09:00"
         if it.get("time"):
             x["start"] = _hm(it["time"])
             x["end"] = _hm(it["end"]) if it.get("end") else _hm(it["time"], 30)
@@ -820,7 +839,8 @@ def _add_calendar(tasks, confirmed) -> dict:
 
     def say(x):
         when = f"{rules.md(rules._d(x['due']), now)} {x['start']}~{x['end']}" if x.get("start") else f"{rules.md(rules._d(x['due']), now)}"
-        alarm = "10분 전 알림" if x.get("start") else "그날 오전 9시 알림"
+        alarm = ("10분 전 알림" if x.get("start") else "그날 오전 9시 알림" if x.get("alarm", "09:00") == "09:00"
+                 else f"오늘 {x['alarm']} 알림")
         return f"- {when} {x['content']}" + (f" (장소 {x['place']})" if x.get("place") else "") + f", {alarm}"
 
     skipped_past = f" 지난 날짜라 뺀 것: {', '.join(past)}." if past else ""
@@ -847,7 +867,7 @@ def _add_calendar(tasks, confirmed) -> dict:
                 if playmcp.task_exists(x["due"], x["content"]):
                     same.append(x)
                     continue
-                playmcp.create_task(x["content"], x["due"])
+                playmcp.create_task(x["content"], x["due"], x.get("alarm", "09:00"))
             created.append(x)
         except playmcp.Unavailable as e:
             failed.append({**x, "reason": str(e)})
