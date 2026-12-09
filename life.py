@@ -19,8 +19,8 @@ from urllib.parse import quote, urlencode
 
 import rules
 
-STEP = ["식사", "카페", "디저트", "편의점", "기타"]
-STAY_MIN = {"식사": 50, "카페": 40, "디저트": 20, "편의점": 10, "기타": 30}
+STEP = ["식사", "영화", "카페", "디저트", "편의점", "기타"]   # 12-09 QA: 영화 관람권을 30분으로 잡던 것
+STAY_MIN = {"식사": 50, "영화": 130, "카페": 40, "디저트": 20, "편의점": 10, "기타": 30}
 _KIND = {
     "식사": ["교촌", "BBQ", "bhc", "굽네", "맥도날드", "버거킹", "롯데리아", "KFC", "맘스터치", "도미노피자", "피자헛",
            "서브웨이", "본죽", "아웃백", "빕스", "노랑통닭", "처갓집", "푸라닭", "60계"],
@@ -28,6 +28,7 @@ _KIND = {
            "공차", "파스쿠찌", "엔제리너스", "탐앤탐스", "더벤티"],
     "디저트": ["배스킨라빈스", "설빙", "던킨", "파리바게뜨", "뚜레쥬르", "크리스피크림", "노티드", "와플대학"],
     "편의점": ["CU", "GS25", "세븐일레븐", "이마트24"],
+    "영화": ["CGV", "메가박스", "롯데시네마", "씨네Q"],
 }
 WALK_DETOUR = 1.25   # 직선 거리를 걷는 길로 바꾸는 어림값(골목·횡단보도)
 
@@ -69,6 +70,8 @@ def course(gifts: list[dict], today: str, here: str, center: dict | None, stores
     """center: {"place_name","x","y"}(동네 자리), stores: {브랜드: 그 둘레 검색 결과 목록}. 같은 입력엔 같은 답."""
     t = rules._d(today)
     live = [g for g in gifts if (g.get("brand") or "").strip() and not rules.app_use(g) and rules._d(g["expires"], t) >= t]
+    gone = [rules.label(g.get("brand"), g.get("name")) for g in gifts
+            if g.get("expires") and rules._d(g["expires"], t) < t]   # 12-09 QA: 만료 쿠폰을 말없이 뺐음
     if not live:
         raise rules.InputError("코스로 엮을 쿠폰이 없어요. 매장에서 쓰는 쿠폰의 브랜드와 유효기간을 넣어 주세요")
     live.sort(key=lambda g: (STEP.index(step_of(g["brand"])), rules._d(g["expires"], t), str(g.get("id"))))
@@ -122,12 +125,17 @@ def course(gifts: list[dict], today: str, here: str, center: dict | None, stores
     for s in stops:
         at = f"{s['arrive']} " if "arrive" in s else ""
         what = s["name"] or "쿠폰"
-        lines.append(f"{s['order']}. {at}{s['step']} {s['store']['name']}(걸어서 {s['walk_min']}분) {what} D-{s['d_day']}")
+        kind = "" if s['step'] == "기타" else f"{s['step']} "   # 12-09 QA: 「기타 CGV」
+        lines.append(f"{s['order']}. {at}{kind}{s['store']['name']}(걸어서 {s['walk_min']}분) {what} {rules.dd(s['d_day'])}")
     text = head + ". " + " → ".join(lines)
     if missing:
         text += ". 둘레 2km 안에 매장이 없어 뺀 쿠폰: " + ", ".join(missing)
     if later:
         text += ". 같은 종류가 겹쳐 다음 코스로 남긴 쿠폰: " + ", ".join(later)
+    if gone:
+        text += ". 이미 만료돼 코스에서 뺀 쿠폰: " + ", ".join(gone)
+    if clock is not None and clock >= 24 * 60:   # 12-09 QA: 밤 11시 반 시작 코스가 자정을 넘김
+        text += ". 코스가 자정을 넘겨요. 매장 영업시간을 확인하고 오늘 만료인 쿠폰은 자정 전에 쓰세요"
     if len(stops) > 4:
         text += ". 길찾기 링크에는 앞 4곳만 들어가요"
     return {"plan": "쿠폰 코스", "here": here, "center": center.get("place_name"), "stops": stops, "missing": missing, "later": later,
@@ -179,18 +187,24 @@ def organize(gifts: list[dict], today: str) -> dict:
         rows.append(row)
     week = [r for r in rows if r["state"] == "보관" and r["d_day"] <= 7]
     month = [r for r in rows if r["state"] == "보관" and 7 < r["d_day"] <= 31]
+    later = [r for r in rows if r["state"] == "보관" and r["d_day"] > 31]
     gone = [r for r in rows if r["state"] == "만료"]
-    back = sum((r.get("refund") or {}).get("cash", 0) for r in gone)
+    paid = [r for r in gone if not r.get("excluded")]
+    back = sum((r.get("refund") or {}).get("cash", 0) for r in paid)
     parts = [f"쿠폰 {len(rows)}장을 만료가 가까운 순서로 정리했어요"] if rows else []
     if week:
-        parts.append("7일 안에 만료: " + ", ".join(f"{r['label']} D-{r['d_day']}" for r in week))
+        parts.append("7일 안에 만료: " + ", ".join(f"{r['label']} {rules.dd(r['d_day'])}" for r in week))
     if month:
-        parts.append("한 달 안에 만료: " + ", ".join(f"{r['label']} D-{r['d_day']}" for r in month))
-    if gone:
-        parts.append(f"이미 지난 쿠폰 {len(gone)}장" + (f"은 현금으로 모두 {back:,}원을 돌려받을 수 있어요" if back else "은 반환을 청구할 수 있어요"))
+        parts.append("한 달 안에 만료: " + ", ".join(f"{r['label']} {rules.dd(r['d_day'])}" for r in month))
+    if later:
+        parts.append("그 뒤 만료: " + ", ".join(f"{r['label']} {rules.dd(r['d_day'])}" for r in later))
+    if paid:
+        parts.append(f"이미 지난 쿠폰 {len(paid)}장" + (f"은 현금으로 모두 {back:,}원을 돌려받을 수 있어요" if back else "은 반환을 청구할 수 있어요"))
+    if len(gone) > len(paid):   # 12-09 QA: 표준약관 적용 밖 쿠폰까지 「2장」으로 셈
+        parts.append("표준약관 적용 밖이라 발행사 약관을 봐야 하는 지난 쿠폰: " + ", ".join(r["label"] for r in gone if r.get("excluded")))
     free = [r for r in rows if r.get("excluded") == "무상 제공" and r["state"] == "보관"]
     if free:
-        parts.append("무상으로 받은 쿠폰은 환불이 안 될 수 있어 기간 안에 쓰는 게 좋아요: " + ", ".join(f"{r['label']} D-{r['d_day']}" for r in free))
+        parts.append("무상으로 받은 쿠폰은 환불이 안 될 수 있어 기간 안에 쓰는 게 좋아요: " + ", ".join(f"{r['label']} {rules.dd(r['d_day'])}" for r in free))
     if nodate:
         parts.append("유효기간을 몰라 빼 둔 쿠폰: " + ", ".join(nodate) + ". 유효기간을 알려 주면 함께 정리해요")
     if rows:

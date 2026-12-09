@@ -32,7 +32,7 @@ import rules  # noqa: E402
 
 PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"]
 NAME = "가는 길 쿠폰"
-SERVER_INFO = {"name": "gift-on-the-way", "title": NAME, "version": "0.9.1"}
+SERVER_INFO = {"name": "gift-on-the-way", "title": NAME, "version": "0.9.2"}
 DESCRIPTION = (
     "선물함 쿠폰을 보면서 「이번 주에 갈 일 있겠지」 하다가 날짜를 넘긴 적 있나요? "
     "만료 30일 전부터 알림이 오지만 쓸 날과 장소는 여전히 내가 정해야 하죠. "
@@ -629,6 +629,12 @@ def _demo_events(t) -> list[dict]:
             {"date": d(6), "time": "12:30", "title": "[시연용 예시] 을지로 점심", "place": "을지로", "demo": True}]
 
 
+def _until(d: str) -> str:
+    """「12월 18일」(반년 넘게 떨어지면 연도까지). 선물함 읽기 답의 날짜 꼴을 다른 답과 맞춤(12-09 최종 QA)."""
+    t = rules.datetime.now(rules.KST).date()
+    return rules.md(rules._d(d, t), t)
+
+
 def _lab(g: dict) -> str:
     return (DEMO_TAG if g.get("demo") else "") + rules.label(g.get("brand") or "", g.get("name"))
 
@@ -641,24 +647,27 @@ def _read_gifts(category) -> dict:
     elif category == "refundPending":
         demo = []
     note = f" 시연용 예시 쿠폰 {len(demo)}장을 함께 보여 드려요. {DEMO_NOTE}" if demo else ""
+    if category == "refundPending" and not playmcp.enabled():   # 12-09 QA: 환불 대기를 물었는데 쿠폰 이름을 물음
+        return {"connected": False, "gifts": [], "text": "선물함을 직접 읽을 수 없어 환불 대기 쿠폰을 확인하지 못했어요. "
+                                                           "카카오톡 선물하기 선물함의 환불 대기에서 볼 수 있어요"}
     if not playmcp.enabled():
         if demo:
             return {"connected": False, "gifts": demo, "demo": len(demo), "text": "선물함을 직접 읽을 수 없어요." + note
-                    + " 시연용 예시: " + ", ".join(f"{_lab(g)}({g['expires']}까지)" for g in demo)}
+                    + " 시연용 예시: " + ", ".join(f"{_lab(g)}({_until(g['expires'])}까지)" for g in demo)}
         return {"connected": False, "gifts": [], "text": "선물함을 직접 읽을 수 없어요. " + _ASK_GIFTS}
     try:
         r = playmcp.gift_box(category or "received")
     except playmcp.Unavailable as e:
         if demo:
             return {"connected": False, "gifts": demo, "demo": len(demo), "reason": str(e), "text": "지금은 선물함을 읽지 못했어요."
-                    + note + " 시연용 예시: " + ", ".join(f"{_lab(g)}({g['expires']}까지)" for g in demo)}
+                    + note + " 시연용 예시: " + ", ".join(f"{_lab(g)}({_until(g['expires'])}까지)" for g in demo)}
         return {"connected": False, "gifts": [], "reason": str(e), "text": "지금은 선물함을 읽지 못했어요. " + _ASK_GIFTS}
     real = r["gifts"]
     gifts = real + demo
     r["gifts"] = gifts
     if not gifts:
         return {"connected": True, **r, "text": (r.get("kakao_text") or "선물함에 쓸 쿠폰이 없어요").rstrip(".!. ") + ". 다른 쿠폰이 있으면 " + _ASK_GIFTS}
-    parts = [_lab(g) + (f"({g['expires']}까지)" if g.get("expires") else "(유효기간 모름)") for g in gifts]
+    parts = [_lab(g) + (f"({_until(g['expires'])}까지)" if g.get("expires") else "(유효기간 모름)") for g in gifts]
     text = f"선물함에서 쿠폰 {len(real)}장을 읽었어요." + note + " 쿠폰: " + ", ".join(parts)
     nob = [rules.label("", g.get("name")) for g in gifts if not g.get("brand")]
     if nob:   # 선물함 응답에 사용처 칸이 없음(12-07 확인) → 매장을 찾으려면 사용처를 물음
@@ -714,16 +723,19 @@ def _brief(args: dict) -> dict:
         plan = _with_search(lambda st: rules.plan_all(dated, today, ev, args.get("home"), args.get("work"), st),
                             args.get("stores"))
     by_id = {g["id"]: g for g in gifts}
-    box = (f"선물함 쿠폰 {len(real)}장" if connected else "선물함은 지금 읽지 못해 시연용 예시 쿠폰")
-    if connected and demo:
-        box += f"과 시연용 예시 쿠폰 {len(demo)}장"
-    plus = f"와 시연용 예시 일정 {len(dev)}개" if dev else ""
-    if cal:
-        head = f"{box}, {rules.md(t, t)}부터 {rules.md(end, t)}까지 톡캘린더 일정 {n_real_ev}개{plus}를 봤어요."
+    # 머리 한 문장(12-09 QA: 「지금 읽지 못해」·「시연용 예시」가 네 번 되풀이)
+    ex_c = f"시연용 예시 쿠폰 {len(demo)}장" if demo else ""
+    ex_e = f"예시 일정 {len(dev)}개" if dev else ""
+    if not connected:
+        head = "선물함과 톡캘린더를 지금 읽지 못해 " + "과 ".join(x for x in (ex_c, ex_e) if x) + "로 정했어요."
+    elif cal:
+        head = (f"선물함 쿠폰 {len(real)}장" + (f"과 {ex_c}" if ex_c else "") + f", {rules.md(t, t)}부터 {rules.md(end, t)}까지 "
+                f"톡캘린더 일정 {n_real_ev}개" + (f"와 {ex_e}" if ex_e else "") + "를 봤어요.")
     else:
-        head = f"{box}을 봤어요. 톡캘린더는 지금 읽지 못했어요" + (f". 시연용 예시 일정 {len(dev)}개로 정했어요." if dev else ". 일정 없이 정했어요.")
-    if demo:
-        head += " " + DEMO_NOTE + (" 시연용 예시 일정도 실제 톡캘린더 일정이 아니에요." if dev else "")
+        head = (f"선물함 쿠폰 {len(real)}장" + (f"과 {ex_c}" if ex_c else "") + "을 봤어요. 톡캘린더는 지금 읽지 못해 "
+                + (f"{ex_e}로 정했어요." if ex_e else "일정 없이 정했어요."))
+    if demo or dev:
+        head += " 시연용 예시는 실제 선물함과 톡캘린더 내용이 아니에요."
     lines = [head + tail]
     sched = plan.get("schedule_text")
     for g in demo:   # 일정표·할 일에도 시연 표시
@@ -738,7 +750,9 @@ def _brief(args: dict) -> dict:
         lines.append(sched)
     for i, r in enumerate(plan.get("rows", []), 1):
         g = by_id.get(str(r.get("id")), {})
-        who = f" ({_who(g['from'])}님이 보낸 쿠폰이에요. 다 쓰면 고맙다는 말을 만들어 드려요)" if g.get("from") else ""
+        who = ""
+        if g.get("from"):   # 다 쓰면 고맙다는 말은 쓸 쿠폰에만(12-09 최종 QA: 환불할 쿠폰에도 붙었음)
+            who = f" ({_who(g['from'])}님이 보낸 쿠폰이에요" + (". 다 쓰면 고맙다는 말을 만들어 드려요)" if r.get("plan") in ("쓰기", "앱에서 쓰기") else ")")
         r["from"] = g.get("from")
         r["demo"] = bool(g.get("demo"))
         lab = _lab(g) if g else (r.get("label") or "")
@@ -844,11 +858,32 @@ def _thanks(sender: str, item: str, place: str | None = None) -> dict:
     if not s or not it:
         raise ToolError("sender(보낸 사람)와 item(쿠폰 이름)을 넣어 주세요")
     at = f"{str(place).strip()}에서 " if place and str(place).strip() else ""
-    msgs = [f"{s}님, 보내 준 {it} 오늘 {at}잘 썼어요. 고마워요!",
-            f"{s}님 덕분에 오늘 {at}기분 좋게 쉬어 갔어요. 선물 고마워요. 다음엔 제가 살게요!",
-            f"{s}님이 준 {it} 유효기간 안에 잘 썼어요. 챙겨 줘서 고마워요!"]
+    # 12-09 QA: 「할머니님」. 가족 호칭은 님 없이, 가족 어른·직함은 높임말로
+    kin_up = ("할머니", "할아버지", "엄마", "아빠", "어머니", "아버지", "이모", "고모", "삼촌", "외삼촌", "큰아버지", "작은아버지",
+              "큰엄마", "작은엄마", "이모부", "고모부", "숙모", "외할머니", "외할아버지", "형님", "언니", "오빠", "누나", "형")
+    kin_down = ("동생", "아들", "딸", "조카", "손자", "손녀")
+    title = ("팀장", "부장", "과장", "차장", "실장", "대리", "사장", "대표", "선배", "교수", "선생", "원장", "이사", "본부장")
+    if s.endswith(kin_up) or s.endswith(kin_down):
+        who = s
+    else:
+        who = s + "님"
+    up = s.endswith(kin_up[:-4]) or s.endswith(title)   # 가족 어른·직함: 높임말
+    down = s.endswith(kin_down)                          # 동생·조카 등: 반말(12-09 QA: 「동생께」 「제가 살게요」)
+    to = f"{who}{'에게' if down or s.endswith(kin_up[-4:]) else '께'}"
+    if up:
+        msgs = [f"{who}, 보내 주신 {it} 오늘 {at}잘 썼어요. 고맙습니다!",
+                f"{who} 덕분에 오늘 {at}기분 좋게 쉬어 갔어요. 선물 정말 고맙습니다.",
+                f"{who}께서 주신 {it} 유효기간 안에 잘 썼어요. 챙겨 주셔서 고맙습니다!"]
+    elif down:
+        msgs = [f"{who}, 보내 준 {it} 오늘 {at}잘 썼어. 고마워!",
+                f"{who} 덕분에 오늘 {at}기분 좋게 쉬어 갔어. 선물 고마워. 다음엔 내가 살게!",
+                f"{who}{rules._jo(who, '이', '가')} 준 {it} 유효기간 안에 잘 썼어. 챙겨 줘서 고마워!"]
+    else:
+        msgs = [f"{who}, 보내 준 {it} 오늘 {at}잘 썼어요. 고마워요!",
+                f"{who} 덕분에 오늘 {at}기분 좋게 쉬어 갔어요. 선물 고마워요. 다음엔 제가 살게요!",
+                f"{who}{rules._jo(who, '이', '가')} 준 {it} 유효기간 안에 잘 썼어요. 챙겨 줘서 고마워요!"]
     return {"messages": msgs, "note": "카카오톡에서 직접 보내 주세요. 대신 보내지 않아요",
-            "text": f"{s}님께 보낼 고맙다는 말이에요. 골라서 고쳐 보내세요.\n" + "\n".join(f"{i}. {m}" for i, m in enumerate(msgs, 1))}
+            "text": f"{to} 보낼 고맙다는 말이에요. 골라서 고쳐 보내세요.\n" + "\n".join(f"{i}. {m}" for i, m in enumerate(msgs, 1))}
 
 
 def _title_places(ev: list[dict]) -> list[dict]:
@@ -872,12 +907,17 @@ def _read_events(start, end) -> dict:
     cut = b - a > timedelta(days=30)
     b = min(b, a + timedelta(days=30))
     if not playmcp.enabled():
+        dev = [e for e in _demo_events(a) if a.isoformat() <= e["date"] <= b.isoformat()]
+        if dev:
+            return {"connected": False, "events": dev, "demo": len(dev), "text": "톡캘린더를 직접 읽을 수 없어 시연용 예시 일정만 보여 드려요(실제 톡캘린더 일정이 아니에요): "
+                    + ", ".join(f"{rules.md(rules._d(e['date']), a)} {e['time']} {e['title']}" for e in dev)}
         return {"connected": False, "events": [], "text": "톡캘린더를 직접 읽을 수 없어요. 이번 주 갈 곳과 날짜를 알려 주세요"}
     try:
         r = playmcp.events(a.isoformat(), b.isoformat())
     except playmcp.Unavailable as e:
         return {"connected": False, "events": [], "reason": str(e), "text": "지금은 톡캘린더를 읽지 못했어요. 이번 주 갈 곳과 날짜를 알려 주세요"}
-    ev = _title_places(r["events"])
+    ev = _title_places(r["events"]) + [e for e in _demo_events(a)
+                                       if a.isoformat() <= e["date"] <= b.isoformat()]   # 시연용 예시 일정(표시 붙음)
     head = f"{a.month}월 {a.day}일부터 {b.month}월 {b.day}일까지" + (" (30일까지만 읽음)" if cut else "")
     if not ev:
         return {"connected": True, **r, "from": a.isoformat(), "to": b.isoformat(), "text": f"{head} 톡캘린더에 일정이 없어요"}

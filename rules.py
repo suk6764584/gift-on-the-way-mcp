@@ -90,7 +90,8 @@ def clean(s, n: int = 60) -> str:
     t = re.sub(r"[\x00-\x1f\x7f  ]", " ", t)
     if _ROLE.search(t) or _INJECT.search(t) or re.search(r"(?i)\"role\"\s*:|새\s*(지시|명령|지침)|(지시|명령|지침)\s*[:：]", t):
         return "(지운 글)"   # 쿠폰 이름·사람 이름·일정 제목에는 이런 글이 들어갈 까닭이 없어 통째로 뺀다
-    t = re.sub(r"[<>{}`$\\|]|#{2,}|={3,}|-{3,}", " ", t)
+    t = t.replace(">", "›").replace("<", "‹")   # 「선물함 > 환불」은 살리고 태그 꼴은 깨뜨림(역할 태그는 위에서 이미 거름)
+    t = re.sub(r"[{}`$\\|]|#{2,}|={3,}|-{3,}", " ", t)
     t = re.sub(r"\s{2,}", " ", t).strip(" :：-")
     return t[:n].strip()
 
@@ -105,6 +106,7 @@ ALIASES = [  # 같은 브랜드의 다른 표기(사용자 오타·영문·줄�
     ["이디야커피", "이디야"], ["파리바게뜨", "파리바게트", "파바"], ["던킨", "던킨도너츠"], ["메가MGC커피", "메가커피"],
     ["세븐일레븐", "7-ELEVEn"], ["맥도날드", "McDonald's", "맥날"], ["버거킹", "Burger King"], ["뚜레쥬르", "뚜레주르"],
     ["빽다방", "백다방"], ["공차", "Gong cha"], ["교촌치킨", "교촌"], ["BHC치킨", "bhc"], ["굽네치킨", "굽네"],
+    ["신세계백화점", "신세계"], ["현대백화점"], ["롯데백화점"],   # 12-09 QA: 「신세계」만으로 찾으면 신세계 합동법률사무소를 잡음
 ]
 _SUFFIX = ("커피", "치킨", "카페", "플레이스")
 ONLINE = [  # 매장이 아니라 앱·온라인에서 쓰는 쿠폰(동네를 고르지 않음)
@@ -189,10 +191,13 @@ def _has_store(v, brand: str) -> bool:
         forms = [f for f in brand_forms(brand) if f]
         for it in v:
             raw = str((it.get("place_name") or it.get("name") or "") if isinstance(it, dict) else it)
-            name, toks = _norm(raw), [t.lower() for t in raw.split()]
-            # 두 글자 이하 표기(CU)는 낱말이 같을 때만 — 「CUCINA」 같은 가게를 잘못 잡지 않게
-            if any((f in toks) if len(f) <= 2 else (f in name) for f in forms):
-                return True
+            toks = [t.lower() for t in raw.split()]
+            first = toks[0] if toks else ""
+            # 첫 낱말이 브랜드 표기이거나 표기 뒤에 지점 꼬리(점·숫자)만 붙은 것(12-09 QA: 「신세계바이오」를 신세계 매장으로 잡음)
+            for f in forms:
+                rest = first[len(f):] if first.startswith(f) else None
+                if rest is not None and (rest == "" or rest.endswith("점") or rest.isdigit()):
+                    return True
         return False
     return bool(v)
 
@@ -295,6 +300,11 @@ def _jo(word: str, a: str, b: str) -> str:
     return a if "가" <= c <= "힣" and (ord(c) - 0xAC00) % 28 else b
 
 
+def dd(n: int) -> str:
+    """「D-3」, 오늘이면 「오늘 만료」(12-09 QA: D-0)."""
+    return "오늘 만료" if n == 0 else f"D-{n}"
+
+
 def _left(dday: int) -> str:
     return "오늘이 만료일이에요" if dday == 0 else ("만료까지 하루 남았어요" if dday == 1 else f"만료까지 {dday}일 남았어요")
 
@@ -304,7 +314,7 @@ ASK_STORE = "그 동네에 매장이 있는지 알려 주세요. 예: 「강남�
 
 
 def plan_gift(g: dict, today: str, events: list[dict], home: str | None = None, work: str | None = None,
-              stores: dict | None = None) -> dict:
+              stores: dict | None = None, taken: set | None = None, step: str | None = None) -> dict:
     """쿠폰 하나 판정. stores: {"<동네> <브랜드>": 있음/없음 또는 카카오 로컬 결과 목록}(없으면 검색할 낱말을 돌려줌)."""
     t = _d(today)
     exp = _d(g["expires"], t)
@@ -381,17 +391,27 @@ def plan_gift(g: dict, today: str, events: list[dict], home: str | None = None, 
         return {**base, "plan": "검색 필요", "rule": "-", "search": unknown,
                 "search_pairs": [[w, areas[w], canonical(brand)] for w in unknown],
                 "text": "카카오맵에서 이 동네에 매장이 있는지 먼저 찾아 주세요: " + ", ".join(unknown) + ". " + ASK_STORE}
-    for day, area, why, fallback, tm in cands:
+    # 같은 일정에 같은 종류 쿠폰(카페 둘 등)을 몰지 않음(12-09 최종 QA: 시연 쿠폰 셋이 한 미팅 13:30에 몰림). 비는 일정 → 집·회사 → 잡힌 일정 순
+    busy = set()
+    if taken and step and step != "기타":
+        busy = {c for c in cands if not c[3] and (c[0], c[1], step) in taken}
+    for day, area, why, fallback, tm in [c for c in cands if c not in busy] + [c for c in cands if c in busy]:
         if _has_store(stores.get(f"{area} {brand}"), brand):
             left = _left(dday) if day == t else (
                 "그날이 만료일이에요" if day == exp else f"오늘 기준 만료까지 {dday}일 남았어요")
             if fallback:
-                head = (f"만료 전 일정이 있는 동네에는 {brand} 매장이 없어요. " if any(not c[3] for c in cands)
+                full = any(_has_store(stores.get(f"{c[1]} {brand}"), brand) for c in busy)
+                head = (f"만료 전 일정에는 다른 {step} 쿠폰을 먼저 잡아 두었어요. " if full
+                        else f"만료 전 일정이 있는 동네에는 {brand} 매장이 없어요. " if any(not c[3] for c in cands)
                         else "만료 전 일정에 갈 동네가 없어요. ")
-                text = head + f"{why}인 {area}의 {brand}에서 {md(exp, t)} 만료일까지 쓰세요"
+                text = head + (f"{why}인 {area}의 {brand}에서 오늘 쓰세요. 오늘이 만료일이에요" if exp == t
+                               else f"{why}인 {area}의 {brand}에서 {md(exp, t)} 만료일까지 쓰세요")
                 content = f"{area} {brand}에서 {(g.get('name') or '').strip() or '쿠폰'} 쓰기"   # 브랜드 두 번 막기(12-07)
             elif why.endswith(" 장소"):
-                text = f"{md(day, t)} {why[:-3]}에 가는 {area}의 {brand}에서 쓰세요. {left}"
+                stem = area[:-1] if area.endswith(("역", "동")) and len(area) > 2 else area
+                same = stem in why or any(len(w) >= 2 and area.startswith(w) for w in why.split())   # 「홍대 저녁」·홍대입구
+                text = (f"{md(day, t)} {why[:-3]} 가는 길에 {brand}에서 쓰세요. {left}" if same
+                        else f"{md(day, t)} {why[:-3]}에 가는 {area}의 {brand}에서 쓰세요. {left}")
                 content = f"{area} 가는 길 {lab} 쓰기"
             else:  # 장소 없는 일정 날의 회사·집 동네
                 text = f"{md(day, t)} {why}인 {area}의 {brand}에서 쓰세요. {left}"
@@ -428,7 +448,14 @@ def plan_all(gifts: list[dict], today: str, events: list[dict], home: str | None
     """만료가 가까운 순서로 모두 판정."""
     t = _d(today)
     order = sorted(gifts, key=lambda g: (_d(g["expires"], t), str(g.get("id"))))
-    rows = [plan_gift(g, today, events, home, work, stores) for g in order]
+    import life   # 종류(식사·카페·디저트·편의점)
+    taken, rows = set(), []
+    for g in order:
+        st = life.step_of(g["brand"]) if (g.get("brand") or "").strip() else "기타"
+        r = plan_gift(g, today, events, home, work, stores, taken=taken, step=st)
+        if r.get("plan") == "쓰기" and st != "기타":
+            taken.add((_d(r["date"]), r["area"], st))
+        rows.append(r)
     search = list(dict.fromkeys(k for r in rows for k in r.get("search", [])))
     pairs = list({p[0]: p for r in rows for p in r.get("search_pairs", [])}.values())
     plan = sorted(((r["date"], r["area"], r["brand"], r["label"]) for r in rows if r.get("plan") == "쓰기"))
@@ -483,7 +510,7 @@ def plan_here(gifts: list[dict], today: str, here: str, stores: dict | None = No
     app_rows = [row(g) for g in apps]
     expired = [plan_gift(g, today, [], stores={}) for g in order if _d(g["expires"], t) < t]
     skipped = [g.get("name") for g in live if not app_use(g) and not (g.get("brand") or "").strip()]
-    text = (f"지금 {here}에서 쓸 수 있는 쿠폰은 {len(use)}장이에요. " + ", ".join(f"{u['label']} D-{u['d_day']}" for u in use)
+    text = (f"지금 {here}에서 쓸 수 있는 쿠폰은 {len(use)}장이에요. " + ", ".join(f"{u['label']} {dd(u['d_day'])}" for u in use)
             if use else f"지금 {here}에서 쓸 수 있는 쿠폰이 없어요")
     seen, cards = set(), []
     for u in use:   # 같은 브랜드 쿠폰이 여러 장이면 매장은 한 번만
@@ -497,12 +524,12 @@ def plan_here(gifts: list[dict], today: str, here: str, stores: dict | None = No
         text += ". 금액권은 잔액 안에서 어떤 메뉴든 고르고 모자라면 차액만 더 내요: " + ", ".join(
             f"{u['label']} 잔액 {u['balance']:,}원" for u in money)
     if none:
-        text += (". 이 동네에서 매장을 찾지 못한 쿠폰: " + ", ".join(f"{n['label']} D-{n['d_day']}" for n in none))
+        text += (". 이 동네에서 매장을 찾지 못한 쿠폰: " + ", ".join(f"{n['label']} {dd(n['d_day'])}" for n in none))
         if any(n["d_day"] <= 3 for n in none):
             text += ". 만료가 가까우면 다른 동네 매장을 찾거나 연장을 요청하세요"
     if app_rows:
         text += ". 앱에서 쓰는 쿠폰은 동네와 상관없이 쓸 수 있어요: " + ", ".join(
-            f"{a['label']} D-{a['d_day']}" for a in app_rows)
+            f"{a['label']} {dd(a['d_day'])}" for a in app_rows)
     for r in expired:
         e = _d(r["expires"])
         rest = r["text"].split("지났어요. ", 1)[-1]
