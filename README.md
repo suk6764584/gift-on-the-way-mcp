@@ -5,7 +5,7 @@
 
 - MCP Streamable HTTP, 파이썬 표준 라이브러리만 씁니다.
 - 받은 쿠폰과 일정은 저장하지 않습니다.
-- 도구 11개: PlanGiftUse, GiftsUsableHere, CalcExpiredGiftRefund, GuideExtendOrRefund, GetGiftRule, FindNearbyStores, OrganizeGifts(캘린더 쿠폰함), PlanCouponCourse(쿠폰 코스), CompareKeepOrRefund(안 쓸 때 비교), HelpAtCounter(매장에서 거절당했을 때), MakeTodoLinks
+- 도구 16개: PlanGiftUse, GiftsUsableHere, CalcExpiredGiftRefund, GuideExtendOrRefund, GetGiftRule, FindNearbyStores, OrganizeGifts(캘린더 쿠폰함), PlanCouponCourse(쿠폰 코스), CompareKeepOrRefund(안 쓸 때 비교), HelpAtCounter(매장에서 거절당했을 때), MakeTodoLinks, ReadMyGiftBox(선물함 읽기), ReadMyCalendar(톡캘린더 읽기), BriefMyCoupons(한 번에 정리), AddToTalkCalendar(톡캘린더 등록, 확인 뒤에만), MakeThanksMessage(보낸 사람에게 고맙다는 말)
 - 카카오 로컬 검색으로 찾은 매장마다 주소, 카카오맵 지도 링크와 길찾기 링크, 거리와 걸어서 몇 분을 붙입니다.
 - 연도를 말하지 않은 날짜(「12월 10일」)는 기준 날짜로 연도를 채웁니다.
 - 배민처럼 앱에서 쓰는 쿠폰은 동네를 고르지 않고, 지금 동네를 물으면 만료된 쿠폰의 반환 안내도 함께 알립니다.
@@ -19,6 +19,8 @@
     python -I server.py --listing                       # 이름과 설명, 시작 문장
 
 환경 변수 `KAKAO_REST_API_KEY` 가 있으면 서버가 카카오 로컬 검색으로 동네 자리를 찾고 그 둘레 1km 매장을 가까운 순서로 직접 찾습니다(같은 검색은 10분 기억). 동네 이름은 같은 이름의 지하철역을 먼저 자리로 삼습니다(「신촌」 → 신촌역). 이때 에이전트가 넣은 장소 목록은 쓰지 않고 사용자가 말한 있음과 없음만 받습니다. 키가 없으면 매장 검색 낱말을 돌려줍니다.
+
+환경 변수 `PLAYMCP_REFRESH_TOKEN`(PlayMCP refresh 토큰)이 있으면 서버가 카카오 공식 MCP(PlayMCP 게이트웨이 https://playmcp.kakao.com/mcp)로 그 계정의 카카오톡 선물함과 톡캘린더를 읽고, 사용자가 동의하면 톡캘린더에 일정·할 일을 넣습니다. 액세스 토큰은 12시간, refresh 토큰은 쓸 때마다 새것으로 바뀌어 서버가 최신 토큰을 `PLAYMCP_STATE`(기본 /tmp/playmcp_state.json)에 두고 갱신합니다. 토큰이 없거나 끊기면 쿠폰과 일정을 말로 받습니다. 톡캘린더 일정 응답에는 장소가 없어 일정 제목에 든 역·동네 이름(같은 이름의 지하철역이 있을 때만)을 장소로 씁니다.
 
 ## Docker
 

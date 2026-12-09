@@ -142,7 +142,7 @@ def guide(action: str, expires: str | None, today: str | None, price: int | None
         steps = [where, "쿠폰 화면의 유의사항에서 연장과 환불 조건을 확인해요",
                  f"이 쿠폰은 {rules.EXCLUDED[ex]}이라 표준약관이 적용되지 않아요. 연장과 환불은 발행사 약관을 따라요"]
         if action == "연장" and left >= 0 and expires:
-            steps.append(f"연장을 받아 준다면 {exp.month}월 {exp.day}일 유효기간 마지막 날 안에 요청해야 해요")
+            steps.append(f"연장을 받아 준다면 {rules.md(exp, t)} 유효기간 마지막 날 안에 요청해야 해요")
         out = {"action": action, "d_day": left, "excluded": ex, "refund": None, "steps": steps,
                "rule": gift_rule("적용 범위")["clause"]}
         out["text"] = " ".join(x.rstrip(".") + "." for x in steps)
@@ -155,19 +155,19 @@ def guide(action: str, expires: str | None, today: str | None, price: int | None
         switched = None
     if action == "연장":
         steps = [where, "쿠폰 화면 아래쪽 「유효기간 연장」 버튼을 눌러요",
-                 f"{exp.month}월 {exp.day}일 유효기간 마지막 날까지 요청해야 해요. 표준약관 기준으로 3개월 단위로 늘어나요",
+                 f"{rules.md(exp, t)} 유효기간 마지막 날까지 요청해야 해요. 표준약관 기준으로 3개월 단위로 늘어나요",
                  "카카오가 발행한 교환권은 유효기간 만료 30일 전부터 선물함에서 연장을 신청할 수 있어요",
                  "시즌·프로모션 상품처럼 발행사 약관에 연장 불가라고 적힌 상품은 연장되지 않을 수 있어요"]
         if left > 30:
             opens = exp - rules.timedelta(days=30)
-            steps.insert(1, f"카카오 발행 교환권이면 {opens.month}월 {opens.day}일부터 연장 버튼이 열려요")
+            steps.insert(1, f"카카오 발행 교환권이면 {rules.md(opens, t)}부터 연장 버튼이 열려요")
         out = {"action": "연장", "deadline": exp.isoformat(), "d_day": left, "steps": steps,
                "rule": gift_rule("연장")["clause"]}
     else:
         steps = [where, "쿠폰 화면 아래쪽 「취소/환불」 버튼을 눌러요"]
         r = rules.refund(int(price), balance) if price is not None else None
         if left >= 0:   # 유효기간 안 환불 조건은 발행사 약관마다 달라 금액을 계산하지 않는다
-            steps.insert(0, f"아직 {exp.month}월 {exp.day}일까지 유효기간 안이에요. 쓰거나 연장하는 편이 손해가 없어요")
+            steps.insert(0, f"아직 {rules.md(exp, t)}까지 유효기간 안이에요. 쓰거나 연장하는 편이 손해가 없어요")
             if price and balance is not None:   # 카카오 발행 금액권 잔액 환불 수수료(선물하기 상품 화면, 12-04)
                 used = round((int(price) - int(balance)) / int(price) * 100)
                 steps.append(f"카카오가 발행한 금액권이면 {used}%를 썼으니 " + (

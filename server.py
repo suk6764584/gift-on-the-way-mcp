@@ -4,16 +4,21 @@
     python -I server.py --host 0.0.0.0 --port 8080
     python -I server.py --listing             # 등록용 이름·설명·시작 문장 출력
 
-도구 열하나는 판정·계산·안내만 한다(12-05 기프티콘을 받은 뒤의 순서로 넓힘: 캘린더 쿠폰함·쿠폰 코스·안 쓸 때 비교·매장 대처). 쿠폰과 일정은 사용자가 말한 것을 받고, 매장 확인은 카카오 로컬 키워드 검색
-(KAKAO_REST_API_KEY 가 있을 때)으로 서버가 직접 한다(동네 자리 둘레 1km, 가까운 순). 할 일은 캘린더 「일정 추가」 링크로
-돌려주고 대신 등록하지 않는다. 키가 있으면 에이전트가 넣은 장소 목록은 쓰지 않고(지어낸 매장 막기) 사용자가 말한 있음/없음만 둔다.
+도구 열여섯: 판정·계산·안내, 선물함·톡캘린더 읽기, 한 번에 브리핑, 톡캘린더 등록, 감사 한마디(12-05 기프티콘을 받은 뒤의 순서로 넓힘: 캘린더 쿠폰함·쿠폰 코스·안 쓸 때 비교·매장 대처). 쿠폰과 일정은 사용자가 말한 것을 받고, 매장 확인은 카카오 로컬 키워드 검색
+(KAKAO_REST_API_KEY 가 있을 때)으로 서버가 직접 한다(동네 자리 둘레 1km, 가까운 순). 할 일은 확인을 받은 뒤 톡캘린더에
+넣고(AddToTalkCalendar), 못 넣으면 캘린더 「일정 추가」 링크로 돌려준다. 키가 있으면 에이전트가 넣은 장소 목록은 쓰지 않고(지어낸 매장 막기) 사용자가 말한 있음/없음만 둔다.
 2026-12-04 Be My Agent 빌더에 카카오 공식 MCP(선물하기·톡캘린더·카카오맵)가 없어 선물함 조회·할 일 등록 입력을 뺐다.
+2026-12-06 선물함·톡캘린더 읽기를 되살림: 서버가 카카오 공식 MCP(PlayMCP 게이트웨이)를 시연 계정 refresh 토큰
+(시크릿 PLAYMCP_REFRESH_TOKEN)으로 읽는다(playmcp.py). 연결이 없거나 끊기면 말로 받는다.
+2026-12-07 사용자 선택: 한 번에 브리핑(BriefMyCoupons), 보낸 사람과 감사 한마디(MakeThanksMessage),
+톡캘린더 직접 등록(AddToTalkCalendar, 확인 뒤에만·같은 날 같은 내용은 건너뜀).
 """
 from __future__ import annotations
 
 import argparse
 import json
 import sys
+from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -21,34 +26,41 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import guide  # noqa: E402
 import kakao_local  # noqa: E402
 import life  # noqa: E402
+import playmcp  # noqa: E402
 import rules  # noqa: E402
 
 PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"]
 NAME = "가는 길 쿠폰"
-SERVER_INFO = {"name": "gift-on-the-way", "title": NAME, "version": "0.7.0"}
+SERVER_INFO = {"name": "gift-on-the-way", "title": NAME, "version": "0.9.0"}
 DESCRIPTION = (
     "선물함 쿠폰을 보면서 「이번 주에 갈 일 있겠지」 하다가 날짜를 넘긴 적 있나요? "
     "만료 30일 전부터 알림이 오지만 쓸 날과 장소는 여전히 내가 정해야 하죠. "
     "유효기간이 지나도 구매 뒤 5년 안에는 돈을 돌려받을 수 있는데 그마저 청구하지 않아 발행사로 넘어간 돈이 "
     "문화상품권 발행사 한 곳에서만 2020년 약 125억 원이었다는 보도도 있습니다(세계일보 2021-09-03).\n\n"
-    "가는 길 쿠폰은 쿠폰을 지금 있는 동네와 이번 주 일정의 동네에 짝지어 쓸 날을 정해 드려요. 쿠폰과 일정은 말로 알려 주세요.\n"
+    "가는 길 쿠폰은 카카오톡 선물함과 톡캘린더를 읽어 쿠폰을 지금 있는 동네와 일정의 동네에 짝지어 쓸 날을 정해 드려요. "
+    "쿠폰과 일정을 말로 알려 주셔도 돼요.\n"
+    '- "내 쿠폰 정리해 줘" → 선물함 쿠폰마다 쓸 날과 실제 매장, 확인을 받고 톡캘린더 할 일로\n'
     '- "지금 홍대인데 쓸 쿠폰 있어?" → 만료가 가까운 순서로 이 동네에서 쓸 쿠폰과 카카오맵 링크\n'
-    '- "이번 주 쿠폰 정리해 줘" → 일정 장소에 매장이 있는 날을 골라 할 일 목록과 캘린더 추가 링크\n'
     "- 갈 동네에 매장이 없으면 만료 전 연장 요청 할 일, 이미 지났으면 돌려받을 금액과 청구 기한\n\n"
     "같은 쿠폰과 일정을 넣으면 늘 같은 답이 나오도록 규칙으로 판정합니다. "
     "반환 비율과 연장 기간은 2025년 9월 개정된 공정위 신유형 상품권 표준약관 조문 원문으로 보여 드려요. "
-    "쿠폰과 일정은 서버에 남기지 않고 연장과 환불은 본인 확인이 필요해 신청 순서만 안내합니다."
+    "쿠폰과 일정은 서버에 남기지 않고 연장과 환불은 본인 확인이 필요해 신청 순서만 안내합니다. "
+    "선물 받은 쿠폰을 다 쓰면 보낸 사람에게 보낼 고맙다는 말도 만들어 드려요."
 )
 STARTERS = [
+    "내 선물함 쿠폰을 이번 달 톡캘린더 일정에 맞춰 언제 어디서 쓸지 정리해 줘",
     "2026년 12월 4일 기준이야. 지금 홍대입구야. 스타벅스 아메리카노 쿠폰(12월 20일까지)이랑 투썸 케이크 교환권(12월 12일까지) 여기서 쓸 수 있어?",
     "2026년 12월 4일 기준이야. 스타벅스 쿠폰이 12월 10일까지야. 9일 수요일에 강남역 미팅이 있어. 언제 어디서 쓰면 돼?",
     "유효기간 지난 3만 원 치킨 교환권 환불하면 얼마 받아?",
 ]
 INSTRUCTIONS = (
     "카카오톡 선물하기 같은 모바일 쿠폰을 만료 전에 쓰도록 쓸 날과 동네를 정해 주는 도구 묶음입니다. "
-    "쿠폰과 일정은 사용자가 말한 것만 넣고 모르는 칸은 사용자에게 묻습니다. "
+    "사용자가 쿠폰과 일정을 말하지 않고 정리를 부탁하면 BriefMyCoupons 로 선물함과 톡캘린더를 한 번에 읽어 정합니다. "
+    "선물함만 필요하면 ReadMyGiftBox, 일정만 필요하면 ReadMyCalendar 를 씁니다. "
+    "읽지 못하면 쿠폰과 일정을 사용자에게 묻고, 사용자가 말한 것만 넣습니다. "
     "매장이 있는지는 서버가 카카오 로컬 검색으로 직접 확인합니다. "
-    "할 일은 MakeTodoLinks 로 캘린더 추가 링크를 만들어 보여 주고 대신 등록하지 않습니다. "
+    "할 일은 AddToTalkCalendar 로 넣을 내용을 먼저 보여 주고 사용자가 동의하면 톡캘린더에 넣습니다. 구글 캘린더 링크는 MakeTodoLinks. "
+    "선물 받은 쿠폰을 다 썼다고 하면 MakeThanksMessage 로 보낸 사람에게 보낼 말을 만듭니다. "
     "가까운 매장과 걸어서 몇 분인지는 FindNearbyStores 로 찾고 지도·길찾기 링크를 함께 보여 줍니다. "
     "받은 쿠폰 정리와 만료 알림은 OrganizeGifts, 여러 장을 한 번에 쓰는 코스는 PlanCouponCourse, 안 쓸 쿠폰은 CompareKeepOrRefund, "
     "매장에서 거절당하면 HelpAtCounter 를 씁니다. "
@@ -361,9 +373,9 @@ TOOLS = [
             "PlanGiftUse 가 낸 task 들을 할 일 목록 글과 항목마다 구글 캘린더 「일정 추가」 링크로 만듭니다. "
             "링크를 누르면 사용자 캘린더의 일정 추가 화면이 열리고 저장은 사용자가 직접 합니다. 대신 등록하지 않습니다.\n\n"
             "# 언제 호출\n"
-            "- PlanGiftUse 결과를 보고 \"캘린더에 넣어 줘\", \"할 일로 정리해 줘\"라고 할 때\n\n"
+            "- 사용자가 구글 캘린더 링크를 원할 때, AddToTalkCalendar 가 톡캘린더에 넣지 못했을 때\n\n"
             "# 호출하지 않음\n"
-            "- 사용자가 원하지 않았을 때\n\n"
+            "- 사용자가 원하지 않았을 때. 톡캘린더에 넣어 달라고 하면 AddToTalkCalendar\n\n"
             "# 결과 다루기\n"
             "- text 를 그대로 보여 주고 항목마다 calendar_link 를 함께 보여 줌. 저장은 사용자가 링크에서 누른다는 note 를 전함"
         ),
@@ -379,6 +391,140 @@ TOOLS = [
                 "required": ["content", "due"]},
                 "description": "PlanGiftUse 결과 rows 의 task 가운데 사용자가 고른 것"}},
             "required": ["tasks"],
+        },
+        "annotations": _RO,
+    },
+    {
+        "name": "ReadMyGiftBox",
+        "title": "카카오톡 선물함 읽기",
+        "description": P + (
+            "카카오톡 선물하기 선물함의 쿠폰을 카카오 공식 선물하기 도구로 읽어 다른 도구의 gifts 꼴로 돌려줍니다. "
+            "읽기만 하고 사용·연장·환불은 하지 않습니다.\n\n"
+            "# 언제 호출\n"
+            "- 사용자가 쿠폰을 말하지 않고 \"내 쿠폰\", \"선물함\", \"이번 주 쿠폰 정리해 줘\", \"여기서 쓸 쿠폰 있어?\"라고 할 때 맨 먼저\n"
+            "- 만료가 가까운 쿠폰만 물으면 category 를 expiringSoon\n\n"
+            "# 호출하지 않음\n"
+            "- 사용자가 쿠폰을 직접 말했으면 그 쿠폰을 씀\n\n"
+            "# 결과 다루기\n"
+            "- connected 가 false 면 선물함을 읽지 못한 것. text 를 보여 주고 쿠폰 브랜드와 유효기간을 물음\n"
+            "- gifts 를 고치지 않고 그대로 PlanGiftUse·GiftsUsableHere·OrganizeGifts·PlanCouponCourse 의 gifts 에 넣음\n"
+            "- expires 가 없는 쿠폰은 그 쿠폰의 유효기간만 물음\n"
+            "- no_brand 에 있는 쿠폰은 사용처(매장 브랜드)를 물음. 답을 들으면 그 쿠폰 brand 에 넣고 다음 도구를 부름. 사용처를 지어내지 않음\n"
+            "- gift_link 는 선물함에서 그 쿠폰을 여는 링크. price_note 가 있으면 금액이 지금 판매가라는 말을 붙임"
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"category": {"type": "string", "enum": list(playmcp.CATEGORIES),
+                                        "description": "received 받은 선물(기본), expiringSoon 유효기간 임박, refundPending 환불 대기"}},
+        },
+        "annotations": {"readOnlyHint": True, "idempotentHint": True, "openWorldHint": True},
+    },
+    {
+        "name": "ReadMyCalendar",
+        "title": "톡캘린더 일정 읽기",
+        "description": P + (
+            "카카오 톡캘린더 일정을 카카오 공식 톡캘린더 도구로 읽어 PlanGiftUse 의 events 꼴(date·time·title·place)로 돌려줍니다. "
+            "읽기만 하고 일정을 만들거나 고치지 않습니다.\n\n"
+            "# 언제 호출\n"
+            "- 쿠폰 쓸 날을 정하는데 사용자가 일정을 말하지 않았을 때. 기간은 기준 날짜부터 가장 늦은 유효기간까지(30일 넘으면 30일)\n\n"
+            "# 호출하지 않음\n"
+            "- 사용자가 일정을 직접 말했으면 그 일정을 씀\n\n"
+            "# 결과 다루기\n"
+            "- connected 가 false 면 일정을 읽지 못한 것. 이번 주 갈 곳과 날짜를 물음\n"
+            "- events 를 고치지 않고 그대로 PlanGiftUse 의 events 에 넣음. 장소가 없는 일정은 place 없이 둠"
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"from": {"type": "string", "description": "시작 날짜(YYYY-MM-DD). 보통 기준 날짜"},
+                           "to": {"type": "string", "description": "끝 날짜(YYYY-MM-DD). 시작에서 30일 안"}},
+            "required": ["from"],
+        },
+        "annotations": {"readOnlyHint": True, "idempotentHint": True, "openWorldHint": True},
+    },
+    {
+        "name": "BriefMyCoupons",
+        "title": "내 쿠폰 한 번에 정리",
+        "description": P + (
+            "카카오톡 선물함과 톡캘린더를 함께 읽어 쿠폰마다 쓸 날과 동네, 실제 매장을 한 번에 정합니다. "
+            "기간은 기준 날짜부터 가장 늦은 유효기간까지(최소 7일, 최대 30일). 환불을 신청해 둔 쿠폰 수와 보낸 사람도 알려 줍니다.\n\n"
+            "# 언제 호출\n"
+            "- 사용자가 쿠폰을 말하지 않고 \"내 쿠폰 정리해 줘\", \"선물함 쿠폰 언제 써?\", \"이번 주 쿠폰 계획\"이라고 할 때 맨 먼저\n"
+            "- 사용처를 물어 답을 들었으면 brands 에 넣어 다시 부름\n\n"
+            "# 호출하지 않음\n"
+            "- 사용자가 쿠폰과 일정을 직접 말했으면 PlanGiftUse\n"
+            "- 지금 있는 동네에서 바로 쓸 쿠폰만 물으면 ReadMyGiftBox 뒤 GiftsUsableHere\n\n"
+            "# 결과 다루기\n"
+            "- text 를 고치지 않고 그대로 보여 줌. connected 가 false 면 text 대로 쿠폰을 물음\n"
+            "- no_brand 쿠폰은 사용처를 물음. 답을 brands 에 {쿠폰 이름: 사용처} 로 넣어 다시 부름. 사용처를 지어내지 않음\n"
+            "- 일정에 장소가 없어 \"동네 필요\"가 나오면 집이나 회사 동네를 물어 home·work 에 넣어 다시 부름\n"
+            "- 사용자가 할 일을 넣어 달라고 하면 tasks 를 AddToTalkCalendar 에 넣음"
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "today": _TODAY,
+                "home": {"type": "string", "description": "사용자가 말한 집 동네"},
+                "work": {"type": "string", "description": "사용자가 말한 회사·학교 동네"},
+                "brands": {"type": "object", "additionalProperties": {"type": "string"},
+                           "description": "사용처를 물어 들은 답. 키는 no_brand 의 쿠폰 이름 그대로, 값은 사용처. 예: {\"농심)츄파춥스\": \"GS25\"}"},
+                "stores": _STORES,
+            },
+            "required": ["today"],
+        },
+        "annotations": {"readOnlyHint": True, "idempotentHint": True, "openWorldHint": True},
+    },
+    {
+        "name": "AddToTalkCalendar",
+        "title": "톡캘린더에 할 일 넣기",
+        "description": P + (
+            "쿠폰 쓸 날과 연장·반환 기한을 카카오 톡캘린더에 넣습니다. 시각이 있으면 일정(10분 전 알림, 장소 칸), 없으면 할 일(그날 오전 9시 알림)로. "
+            "같은 날 같은 내용이 이미 있으면 넣지 않습니다. 톡캘린더에 넣지 못하면 캘린더 추가 링크를 돌려줍니다.\n\n"
+            "# 언제 호출\n"
+            "- BriefMyCoupons·PlanGiftUse 결과를 보고 \"캘린더에 넣어 줘\", \"할 일로 걸어 줘\", \"알림 맞춰 줘\"라고 할 때\n"
+            "- 처음엔 confirmed 를 false 로 불러 넣을 내용을 보여 주고, 사용자가 \"응\"처럼 분명히 동의하면 같은 tasks 로 confirmed true\n\n"
+            "# 호출하지 않음\n"
+            "- 사용자가 넣어 달라고 하지 않았을 때. 확인 없이 confirmed true 로 부르지 않음\n"
+            "- 구글 캘린더 링크를 원하면 MakeTodoLinks\n\n"
+            "# 결과 다루기\n"
+            "- text 를 그대로 보여 줌. confirm_needed 면 동의를 물음. links 가 있으면 링크를 함께 보여 줌"
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "tasks": {"type": "array", "items": {
+                    "type": "object",
+                    "properties": {"content": {"type": "string"}, "due": {"type": "string", "description": "날짜(YYYY-MM-DD)"},
+                                   "time": {"type": "string", "description": "task 에 있으면 그대로(시작 HH:MM)"},
+                                   "end": {"type": "string", "description": "task 에 있으면 그대로(끝 HH:MM)"},
+                                   "place": {"type": "string", "description": "task 에 있으면 그대로"},
+                                   "link": {"type": "string", "description": "task 에 있으면 그대로(길찾기 링크, 일정 설명 칸)"}},
+                    "required": ["content", "due"]},
+                    "description": "BriefMyCoupons·PlanGiftUse 결과의 task 가운데 사용자가 고른 것"},
+                "confirmed": {"type": "boolean", "description": "넣을 내용을 보여 주고 사용자가 동의했으면 true. 처음엔 false"},
+            },
+            "required": ["tasks"],
+        },
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True},
+    },
+    {
+        "name": "MakeThanksMessage",
+        "title": "보낸 사람에게 고맙다는 말",
+        "description": P + (
+            "다 쓴 쿠폰을 보내 준 사람에게 보낼 고맙다는 말 셋을 만듭니다. 보내기는 사용자가 카카오톡에서 직접 합니다.\n\n"
+            "# 언제 호출\n"
+            "- 사용자가 선물 받은 쿠폰을 다 썼다고 하거나 보낸 사람에게 고맙다고 하고 싶다고 할 때\n"
+            "- BriefMyCoupons·ReadMyGiftBox 결과의 from 이 보낸 사람\n\n"
+            "# 호출하지 않음\n"
+            "- 사용자가 직접 산 쿠폰(self_bought)이거나 보낸 사람을 모를 때(그때는 누구에게 보낼지 물음)\n\n"
+            "# 결과 다루기\n"
+            "- text 를 그대로 보여 주고 대신 보내지 않는다는 note 를 전함"
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"sender": {"type": "string", "description": "보낸 사람 이름(from)"},
+                           "item": {"type": "string", "description": "쿠폰 이름. 예: 아메리카노 T"},
+                           "place": {"type": "string", "description": "쓴 곳(말했을 때만). 예: 강남역"}},
+            "required": ["sender", "item"],
         },
         "annotations": _RO,
     },
@@ -476,6 +622,224 @@ def _course(here: str, gifts, today: str, start=None) -> dict:
     return life.course(gifts, today, here, c, stores, start)
 
 
+_ASK_GIFTS = "쿠폰 브랜드와 이름, 유효기간을 알려 주세요. 예: 「스타벅스 아메리카노 T, 12월 20일까지」"
+
+
+def _read_gifts(category) -> dict:
+    """카카오 공식 선물함(PlanGiftUse 등에 넣을 꼴). 연결이 없거나 끊기면 말로 받는 길로."""
+    if not playmcp.enabled():
+        return {"connected": False, "gifts": [], "text": "선물함을 직접 읽을 수 없어요. " + _ASK_GIFTS}
+    try:
+        r = playmcp.gift_box(category or "received")
+    except playmcp.Unavailable as e:
+        return {"connected": False, "gifts": [], "reason": str(e), "text": "지금은 선물함을 읽지 못했어요. " + _ASK_GIFTS}
+    gifts = r["gifts"]
+    if not gifts:
+        return {"connected": True, **r, "text": (r.get("kakao_text") or "선물함에 쓸 쿠폰이 없어요").rstrip(".!. ") + ". 다른 쿠폰이 있으면 " + _ASK_GIFTS}
+    parts = [rules.label(g.get("brand") or "", g.get("name")) + (f"({g['expires']}까지)" if g.get("expires") else "(유효기간 모름)")
+             for g in gifts]
+    text = f"선물함에서 쿠폰 {len(gifts)}장을 읽었어요: " + ", ".join(parts)
+    nob = [rules.label("", g.get("name")) for g in gifts if not g.get("brand")]
+    if nob:   # 선물함 응답에 사용처 칸이 없음(12-07 확인) → 매장을 찾으려면 사용처를 물음
+        text += (f". {', '.join(nob)}{rules._jo(nob[-1], '은', '는')} 어디서 쓰는 쿠폰인지 알려 주세요. 선물함에서 쿠폰을 열면 사용처가 보여요"
+                 if len(nob) <= 3 else f". 사용처를 모르는 쿠폰이 {len(nob)}장이에요. 선물함에서 쿠폰을 열어 사용처를 알려 주세요")
+    return {"connected": True, **r, "no_brand": nob, "text": text}
+
+
+def _who(name: str) -> str:
+    n = str(name or "").strip()
+    return n[:-1] if n.endswith("님") else n
+
+
+def _brief(args: dict) -> dict:
+    """한 번에 브리핑(12-07 사용자 선택): 선물함과 톡캘린더를 읽고 쓸 날까지 한 도구 안에서 정한다(같은 질문엔 같은 답)."""
+    today = str(args["today"])
+    t = rules._d(today)
+    if not playmcp.enabled():
+        return {"connected": False, "gifts": [], "text": "선물함을 직접 읽을 수 없어요. " + _ASK_GIFTS}
+    try:
+        box = playmcp.gift_box("received")
+    except playmcp.Unavailable as e:
+        return {"connected": False, "gifts": [], "reason": str(e), "text": "지금은 선물함을 읽지 못했어요. " + _ASK_GIFTS}
+    gifts = box["gifts"]
+    told = {rules._norm(k): str(v).strip() for k, v in (args.get("brands") or {}).items() if str(v).strip()}
+    for g in gifts:   # 사용자가 알려 준 사용처(키는 쿠폰 이름 그대로)
+        b = told.get(rules._norm(g.get("name", ""))) or told.get(rules._norm(g.get("id", "")))
+        if b and not g.get("brand"):
+            g["brand"] = b
+    pending = playmcp.refund_pending()
+    tail = f" 환불을 신청해 둔 쿠폰 {pending}장은 돈이 돌아오는 중이에요." if pending else ""
+    if not gifts:
+        return {"connected": True, "gifts": [], "refund_pending": pending,
+                "text": "선물함에 쓸 쿠폰이 없어요." + tail + " 다른 쿠폰이 있으면 " + _ASK_GIFTS}
+    dated = [g for g in gifts if g.get("expires")]
+    live = [rules._d(g["expires"], t) for g in dated if rules._d(g["expires"], t) >= t]
+    end = min(max(max(live, default=t), t + timedelta(days=6)), t + timedelta(days=30))
+    try:
+        ev, cal = _title_places(playmcp.events(t.isoformat(), end.isoformat())["events"]), True
+    except playmcp.Unavailable:
+        ev, cal = [], False
+    plan = {"rows": []}
+    if dated:
+        plan = _with_search(lambda st: rules.plan_all(dated, today, ev, args.get("home"), args.get("work"), st),
+                            args.get("stores"))
+    by_id = {g["id"]: g for g in gifts}
+    head = (f"선물함 쿠폰 {len(gifts)}장과 {rules.md(t, t)}부터 {rules.md(end, t)}까지 톡캘린더 일정 {len(ev)}개를 봤어요."
+            if cal else f"선물함 쿠폰 {len(gifts)}장을 봤어요. 톡캘린더는 지금 읽지 못해 일정 없이 정했어요.")
+    lines = [head + tail]
+    if plan.get("schedule_text"):
+        lines.append(plan["schedule_text"])
+    for i, r in enumerate(plan.get("rows", []), 1):
+        g = by_id.get(str(r.get("id")), {})
+        who = f" ({_who(g['from'])}님이 보낸 쿠폰이에요. 다 쓰면 고맙다는 말을 만들어 드려요)" if g.get("from") else ""
+        r["from"] = g.get("from")
+        lab = r.get("label") or rules.label(g.get("brand") or "", g.get("name"))
+        lines.append(f"{i}. {lab}: {r.get('text', '')}{who}")
+    nodate = [rules.label(g.get("brand") or "", g.get("name")) for g in gifts if not g.get("expires")]
+    if nodate:
+        lines.append(f"유효기간을 못 읽은 쿠폰: {', '.join(nodate)}. 유효기간을 알려 주세요")
+    tasks = [r["task"] for r in plan.get("rows", []) if r.get("task")]
+    if tasks:
+        lines.append(f"할 일 {len(tasks)}개를 톡캘린더에 넣어 드릴까요?")
+    nob = [rules.label("", g.get("name")) for g in gifts if not g.get("brand")]
+    return {"connected": True, "calendar_read": cal, "from": t.isoformat(), "to": end.isoformat(), "gifts": gifts,
+            "events": ev, "refund_pending": pending, "no_brand": nob, "rows": plan.get("rows", []),
+            "schedule_text": plan.get("schedule_text"), "tasks": tasks, "search_first": plan.get("search_first"),
+            "search_pairs": plan.get("search_pairs"), "text": "\n".join(lines)}
+
+
+def _hm(s: str, add: int = 0) -> str:
+    h, m = (int(x) for x in str(s).split(":")[:2])
+    total = h * 60 + m + add
+    total -= total % 5          # 톡캘린더는 5분 단위만 받음
+    total = max(0, min(total, 23 * 60 + 55))
+    return f"{total // 60:02d}:{total % 60:02d}"
+
+
+def _add_calendar(tasks, confirmed) -> dict:
+    """톡캘린더 등록(12-07 사용자 선택). 확인 전에는 넣을 내용만 보여 주고, 확인 뒤 시각이 있으면 일정·없으면 할 일로 넣는다.
+    같은 날 같은 내용이 이미 있으면 넣지 않는다. 연결이 없거나 실패하면 캘린더 추가 링크로 돌린다."""
+    if not isinstance(tasks, list) or not tasks:
+        raise ToolError("tasks 가 없어요. BriefMyCoupons·PlanGiftUse 결과의 task 를 넣어 주세요")
+    now = rules.datetime.now(rules.KST).date()
+    items, past = [], []
+    for it in tasks:
+        content = str(it.get("content") or "").strip()
+        if not content or not it.get("due"):
+            raise ToolError("task 마다 content 와 due(YYYY-MM-DD)가 있어야 해요")
+        due = rules._d(str(it["due"]), now)
+        if due < now:
+            past.append(content)
+            continue
+        x = {"content": content, "due": due.isoformat()}
+        if it.get("time"):
+            x["start"] = _hm(it["time"])
+            x["end"] = _hm(it["end"]) if it.get("end") else _hm(it["time"], 30)
+            if x["end"] <= x["start"]:
+                x["end"] = _hm(x["start"], 30)
+        for k in ("place", "link"):
+            if it.get(k):
+                x[k] = str(it[k])
+        items.append(x)
+
+    def say(x):
+        when = f"{rules.md(rules._d(x['due']), now)} {x['start']}~{x['end']}" if x.get("start") else f"{rules.md(rules._d(x['due']), now)}"
+        alarm = "10분 전 알림" if x.get("start") else "그날 오전 9시 알림"
+        return f"- {when} {x['content']}" + (f" (장소 {x['place']})" if x.get("place") else "") + f", {alarm}"
+
+    skipped_past = f" 지난 날짜라 뺀 것: {', '.join(past)}." if past else ""
+    if not items:
+        return {"created": [], "text": "넣을 할 일이 없어요." + skipped_past}
+    if not confirmed:
+        text = ("다음 할 일을 톡캘린더에 넣으려고 해요. 맞으면 「응」이라고 답해 주세요.\n" + "\n".join(say(x) for x in items)
+                + skipped_past)
+        return {"confirm_needed": True, "items": items, "text": text}
+    if not playmcp.enabled():
+        links = guide.todo_links([{"content": x["content"], "due": x["due"], "time": x.get("start"), "end": x.get("end"),
+                                   "place": x.get("place"), "link": x.get("link")} for x in items])
+        return {**links, "created": [], "text": "톡캘린더에 직접 넣을 수 없어 캘린더 추가 링크로 드려요. " + links.get("text", "")}
+    created, same, failed = [], [], []
+    for x in items:
+        try:
+            if x.get("start"):
+                if playmcp.event_exists(x["due"], x["content"]):
+                    same.append(x)
+                    continue
+                playmcp.create_event(x["content"], f"{x['due']}T{x['start']}:00", f"{x['due']}T{x['end']}:00",
+                                     x.get("place"), x.get("link"))
+            else:
+                if playmcp.task_exists(x["due"], x["content"]):
+                    same.append(x)
+                    continue
+                playmcp.create_task(x["content"], x["due"])
+            created.append(x)
+        except playmcp.Unavailable as e:
+            failed.append({**x, "reason": str(e)})
+    parts = []
+    if created:
+        parts.append(f"톡캘린더에 {len(created)}개를 넣었어요.\n" + "\n".join(say(x) for x in created))
+    if same:
+        parts.append(f"이미 같은 것이 있어 넣지 않은 것 {len(same)}개: " + ", ".join(x["content"] for x in same))
+    out = {"created": created, "already": same}
+    if failed:
+        links = guide.todo_links([{"content": x["content"], "due": x["due"], "time": x.get("start"), "end": x.get("end"),
+                                   "place": x.get("place"), "link": x.get("link")} for x in failed])
+        out["links"] = links.get("todos")
+        parts.append(f"{len(failed)}개는 톡캘린더에 넣지 못해 캘린더 추가 링크로 드려요. " + links.get("text", ""))
+    out["text"] = "\n".join(parts) + skipped_past
+    return out
+
+
+def _thanks(sender: str, item: str, place: str | None = None) -> dict:
+    """다 쓴 쿠폰을 보낸 사람에게 보낼 고맙다는 말 셋(12-07 사용자 선택). 보내기는 사용자가 카카오톡에서 직접."""
+    s, it = _who(sender), str(item or "").strip()
+    if not s or not it:
+        raise ToolError("sender(보낸 사람)와 item(쿠폰 이름)을 넣어 주세요")
+    at = f"{str(place).strip()}에서 " if place and str(place).strip() else ""
+    msgs = [f"{s}님, 보내 준 {it} 오늘 {at}잘 썼어요. 고마워요!",
+            f"{s}님 덕분에 오늘 {at}기분 좋게 쉬어 갔어요. 선물 고마워요. 다음엔 제가 살게요!",
+            f"{s}님이 준 {it} 유효기간 안에 잘 썼어요. 챙겨 줘서 고마워요!"]
+    return {"messages": msgs, "note": "카카오톡에서 직접 보내 주세요. 대신 보내지 않아요",
+            "text": f"{s}님께 보낼 고맙다는 말이에요. 골라서 고쳐 보내세요.\n" + "\n".join(f"{i}. {m}" for i, m in enumerate(msgs, 1))}
+
+
+def _title_places(ev: list[dict]) -> list[dict]:
+    """장소 없는 일정은 제목에서 동네를 찾는다(톡캘린더 응답에 장소가 없음, 12-09 사용자 선택). 찾으면 place_from 「제목」."""
+    todo = [e for e in ev if not e.get("place")]
+    if todo:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=min(4, len(todo))) as ex:
+            for e, area in zip(todo, ex.map(lambda e: kakao_local.title_area(e.get("title")), todo)):
+                if area:
+                    e["place"], e["place_from"] = area, "제목"
+    return ev
+
+
+def _read_events(start, end) -> dict:
+    """카카오 공식 톡캘린더 일정(PlanGiftUse events 꼴). 30일을 넘기면 30일로 줄임."""
+    a = rules._d(str(start))
+    b = rules._d(str(end), a) if end else a + timedelta(days=13)
+    if b < a:
+        a, b = b, a
+    cut = b - a > timedelta(days=30)
+    b = min(b, a + timedelta(days=30))
+    if not playmcp.enabled():
+        return {"connected": False, "events": [], "text": "톡캘린더를 직접 읽을 수 없어요. 이번 주 갈 곳과 날짜를 알려 주세요"}
+    try:
+        r = playmcp.events(a.isoformat(), b.isoformat())
+    except playmcp.Unavailable as e:
+        return {"connected": False, "events": [], "reason": str(e), "text": "지금은 톡캘린더를 읽지 못했어요. 이번 주 갈 곳과 날짜를 알려 주세요"}
+    ev = _title_places(r["events"])
+    head = f"{a.month}월 {a.day}일부터 {b.month}월 {b.day}일까지" + (" (30일까지만 읽음)" if cut else "")
+    if not ev:
+        return {"connected": True, **r, "from": a.isoformat(), "to": b.isoformat(), "text": f"{head} 톡캘린더에 일정이 없어요"}
+    lines = [f"{int(e['date'][5:7])}월 {int(e['date'][8:])}일" + (f" {e['time']}" if e.get("time") else "") + f" {e['title']}"
+             + (f"(제목에서 찾은 동네 {e['place']})" if e.get("place_from") else f"({e['place']})" if e.get("place") else "(장소 없음)")
+             for e in ev]
+    return {"connected": True, **r, "from": a.isoformat(), "to": b.isoformat(),
+            "text": f"{head} 일정 {len(ev)}개: " + ", ".join(lines)}
+
+
 def call_tool(name: str, args: dict) -> dict:
     args = args or {}
     try:
@@ -520,6 +884,20 @@ def call_tool(name: str, args: dict) -> dict:
         if name == "HelpAtCounter":
             _need(args, "situation")
             return life.counter(args["situation"])
+        if name == "BriefMyCoupons":
+            _need(args, "today")
+            return _brief(args)
+        if name == "AddToTalkCalendar":
+            _need(args, "tasks")
+            return _add_calendar(args["tasks"], bool(args.get("confirmed")))
+        if name == "MakeThanksMessage":
+            _need(args, "sender", "item")
+            return _thanks(args["sender"], args["item"], args.get("place"))
+        if name == "ReadMyGiftBox":
+            return _read_gifts(args.get("category"))
+        if name == "ReadMyCalendar":
+            _need(args, "from")
+            return _read_events(args["from"], args.get("to"))
         if name == "MakeTodoLinks":
             _need(args, "tasks")
             return guide.todo_links(args["tasks"])

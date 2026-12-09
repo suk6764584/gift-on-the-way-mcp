@@ -165,7 +165,7 @@ def organize(gifts: list[dict], today: str) -> dict:
             rows.append(row)
             continue
         remind = max(t, exp - timedelta(days=7))
-        tips = [f"{exp.month}월 {exp.day}일까지예요."]
+        tips = [f"{rules.md(exp, t)}까지예요."]
         if rules.app_use(g):
             tips.append("앱이나 누리집에서 쓰는 쿠폰이에요.")
         elif b:
@@ -229,8 +229,8 @@ def keep_or_refund(today: str, expires: str | None = None, price: int | None = N
         if exp:
             opens = max(t, exp - timedelta(days=30))
             opts.append({"option": "연장", "won": None, "rule": "제5조 ④",
-                         "text": f"{exp.month}월 {exp.day}일 전까지 선물함에서 연장을 요청하면 3개월 단위로 늘어나요"
-                                 + (f". 카카오가 발행한 쿠폰은 {opens.month}월 {opens.day}일부터 연장 버튼이 열려요" if opens > t else "")})
+                         "text": f"{rules.md(exp, t)} 전까지 선물함에서 연장을 요청하면 3개월 단위로 늘어나요"
+                                 + (f". 카카오가 발행한 쿠폰은 {rules.md(opens, t)}부터 연장 버튼이 열려요" if opens > t else "")})
         if amount_type == "금액권" and price:
             balance = int(price) if balance is None else balance
             p, bal = int(price), int(balance)

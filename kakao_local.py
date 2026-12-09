@@ -100,6 +100,41 @@ def center(area: str) -> dict | None:
     return c[0] if c and c[0]["x"] and c[0]["y"] else {}
 
 
+_STOP = {"미팅", "회의", "저녁", "점심", "아침", "약속", "모임", "수업", "생일", "시험", "데이트", "출장", "면접", "예약", "병원",
+         "운동", "회식", "스터디", "test", "테스트", "일정", "할일", "친구", "가족", "엄마", "아빠", "동기", "팀", "같이",
+         "중앙", "본사", "회사", "학교", "집", "센터", "학원"}
+_TAIL = ("에서", "으로", "에", "로", "쪽", "근처", "앞", "역앞")
+
+
+def title_area(title: str, max_try: int = 3) -> str | None:
+    """일정 제목에 든 동네·역 이름(12-09: 톡캘린더 일정 응답에 장소가 없어 제목에서 찾음, 사용자 선택).
+    같은 이름의 지하철역이 있을 때만 받는다(「강남역 미팅」 → 강남역, 「망원동 저녁」 → 망원동). 아무 낱말이나 키워드 첫 결과로 받지 않는다.
+    키가 없으면 「~역」으로 끝나는 낱말만."""
+    groups = []   # 낱말마다 [그대로, 조사 뗀 것]: 「을지로」는 그대로, 「홍대에서」는 「홍대」
+    for w in re.findall(r"[가-힣A-Za-z0-9]+", str(title or "")):
+        forms = [w]
+        for tail in _TAIL:
+            if w.endswith(tail) and len(w) - len(tail) >= 2:
+                forms.append(w[: -len(tail)])
+                break
+        forms = [f for f in forms if len(f) >= 2 and f.lower() not in _STOP and not f.isdigit()]
+        if forms and forms[-1].lower() not in _STOP:
+            groups.append(forms)
+    if not enabled():
+        return next((f for fs in groups for f in fs if f.endswith("역") and len(f) >= 3), None)
+    for forms in groups[:max_try]:
+        for w in forms:
+            base = w[:-1] if w.endswith("역") else w
+            st = search(w if w.endswith("역") else w + "역", size=3, category="SW8")
+            for d in st or []:
+                stem = _core(d["place_name"].split()[0]) if d["place_name"] else ""
+                stem = stem[:-1] if stem.endswith("역") else stem
+                if stem and (stem == base or (len(base) >= 2 and stem.startswith(base))
+                             or (base.endswith("동") and stem == base[:-1])):   # 「홍대」 → 홍대입구, 「을지로」 → 을지로입구
+                    return w
+    return None
+
+
 def nearby(area: str, brand: str, radius: int = NEAR_RADIUS) -> dict | None:
     """동네 자리(center)를 중심으로 브랜드 매장을 가까운 순으로. 실패하면 None, 동네를 못 찾으면 center 가 빈 값."""
     c = center(area)

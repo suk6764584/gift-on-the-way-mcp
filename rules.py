@@ -3,7 +3,7 @@
 사용자가 말한 쿠폰(gifts)·일정(events)·기준 날짜(today)를 받아 쓸 날과 동네, 연장 요청, 반환 금액을 정한다.
 매장이 있는지(stores)는 서버가 카카오 로컬 검색으로 채운다(kakao_local.fill: 동네 자리를 찾고 1km 안을 가까운 순으로).
 검색 결과가 없으면 search_first·search 로 찾을 낱말을, search_pairs 로 [낱말, 동네, 검색할 브랜드]를 돌려준다.
-할 일(task)은 MakeTodoLinks 가 캘린더 추가 링크로 만든다(대신 등록하지 않음).
+할 일(task)은 확인 뒤 AddToTalkCalendar 가 톡캘린더에 넣거나 MakeTodoLinks 가 캘린더 추가 링크로 만든다.
 연도 없는 날짜(「12월 10일」「12-10」)는 기준 날짜로 연도를 채운다(_d 의 base).
 
 기준 원문: projects/bemyagent_2026/law/ftc_src/신유형상품권_표준약관_10073_20250911.txt
@@ -127,6 +127,8 @@ def online(brand: str) -> bool:
 def label(brand: str | None, name: str | None) -> str:
     """보여 줄 쿠폰 이름. 이름이 브랜드로 시작하면 이름만(「이디야 이디야 쿠폰」 막기), 이름이 없으면 「브랜드 쿠폰」."""
     b, n = (brand or "").strip(), (name or "").strip()
+    if b:   # 선물하기 편의점 상품은 「농심)츄파춥스」처럼 제조사가 앞에 붙음 → 사용처를 알면 제조사 머리는 뗌(12-09)
+        n = re.sub(r"^[^()\s]{1,10}\)\s*(?=\S)", "", n)
     if not n:
         return f"{b} 쿠폰" if b else "쿠폰"
     if not b or any(_norm(n).startswith(f) for f in brand_forms(b) if f):
@@ -256,6 +258,11 @@ def _areas_for(day: date, events: list[dict], home: str | None, work: str | None
     return out
 
 
+def md(d: date, base: date) -> str:
+    """「12월 8일」. 기준 날짜와 반년 넘게 떨어지면 「2027년 12월 8일」(1년짜리 쿠폰이 「내일」로 읽히지 않게, 12-07)."""
+    return f"{d.year}년 {d.month}월 {d.day}일" if abs((d - base).days) > 180 else f"{d.month}월 {d.day}일"
+
+
 def _jo(word: str, a: str, b: str) -> str:
     """받침이 있으면 a(은·이), 없으면 b(는·가). 한글이 아니면 b."""
     w = str(word).strip()
@@ -320,7 +327,7 @@ def plan_gift(g: dict, today: str, events: list[dict], home: str | None = None, 
         due = max(t, exp - timedelta(days=3))
         where = f"{brand} 앱이나 누리집" if brand else "앱이나 누리집"
         text = (f"{lab}{_jo(lab, '은', '는')} {where}에서 쓰는 쿠폰이라 동네와 상관없이 쓸 수 있어요. "
-                f"{exp.month}월 {exp.day}일 만료 전에 쓰세요. {_left(dday)}")
+                f"{md(exp, t)} 만료 전에 쓰세요. {_left(dday)}")
         if ex:
             text += f". {EXCLUDED[ex]}이라 표준약관이 적용되지 않아 연장과 환불은 발행사 약관을 따라요"
         return {**base, "plan": "앱에서 쓰기", "rule": "K0" if ex else "-", "date": due.isoformat(), "text": text,
@@ -356,13 +363,13 @@ def plan_gift(g: dict, today: str, events: list[dict], home: str | None = None, 
             if fallback:
                 head = (f"만료 전 일정이 있는 동네에는 {brand} 매장이 없어요. " if any(not c[3] for c in cands)
                         else "만료 전 일정에 갈 동네가 없어요. ")
-                text = head + f"{why}인 {area}의 {brand}에서 {exp.month}월 {exp.day}일 만료일까지 쓰세요"
-                content = f"{area} {brand}에서 {lab} 쓰기"
+                text = head + f"{why}인 {area}의 {brand}에서 {md(exp, t)} 만료일까지 쓰세요"
+                content = f"{area} {brand}에서 {(g.get('name') or '').strip() or '쿠폰'} 쓰기"   # 브랜드 두 번 막기(12-07)
             elif why.endswith(" 장소"):
-                text = f"{day.month}월 {day.day}일 {why[:-3]}에 가는 {area}의 {brand}에서 쓰세요. {left}"
+                text = f"{md(day, t)} {why[:-3]}에 가는 {area}의 {brand}에서 쓰세요. {left}"
                 content = f"{area} 가는 길 {lab} 쓰기"
             else:  # 장소 없는 일정 날의 회사·집 동네
-                text = f"{day.month}월 {day.day}일 {why}인 {area}의 {brand}에서 쓰세요. {left}"
+                text = f"{md(day, t)} {why}인 {area}의 {brand}에서 쓰세요. {left}"
                 content = f"{area} 가는 길 {lab} 쓰기"
             task = {"content": content, "due": day.isoformat(), "place": area}
             if tm:   # 일정 30분 전 알림 일정(그 시각에 그 동네 매장에서 쓰도록, 휴대폰 캘린더 알림이 「지나갈 때 알림」을 대신함)
@@ -382,11 +389,11 @@ def plan_gift(g: dict, today: str, events: list[dict], home: str | None = None, 
                 out["text"] = text + f". 찾은 매장: {_card_text(card)}"
             return out
     opens = max(t, exp - timedelta(days=30))   # 카카오 발행 교환권은 만료 30일 전부터 연장 신청(선물하기 안내, 12-04)
-    text = f"만료 전 갈 동네에 {brand} 매장이 없어요. {exp.month}월 {exp.day}일 만료 전에 선물함에서 유효기간 연장을 요청하세요. "
+    text = f"만료 전 갈 동네에 {brand} 매장이 없어요. {md(exp, t)} 만료 전에 선물함에서 유효기간 연장을 요청하세요. "
     text += (f"이 쿠폰은 {EXCLUDED[ex]}이라 표준약관이 적용되지 않아 연장 조건은 발행사 약관을 따라요" if ex
              else "표준약관 기준으로 3개월 단위로 늘어나요")
     if opens > t:
-        text += f". 카카오가 발행한 교환권은 {opens.month}월 {opens.day}일부터 연장 신청 버튼이 열려요"
+        text += f". 카카오가 발행한 교환권은 {md(opens, t)}부터 연장 신청 버튼이 열려요"
     return {**base, "plan": "연장 요청", "rule": "K0" if ex else "K4", "extend_opens": opens.isoformat(), "text": text,
             "task": {"content": f"{lab} 유효기간 연장 요청(선물함)", "due": opens.isoformat()}}
 
@@ -402,12 +409,12 @@ def plan_all(gifts: list[dict], today: str, events: list[dict], home: str | None
     plan = sorted(((r["date"], r["area"], r["brand"], r["label"]) for r in rows if r.get("plan") == "쓰기"))
     schedule = [{"date": d, "weekday": WEEKDAYS[_d(d).weekday()], "area": a, "brand": b, "label": n} for d, a, b, n in plan]
     out = {"today": t.isoformat(), "rows": rows, "search_first": search, "source": SOURCE, "schedule": schedule,
-           "footer": "연장·환불은 본인 확인이 필요해 선물함에서 직접 신청해요. 할 일은 캘린더 추가 링크로 만들어 드려요."}
+           "footer": "연장·환불은 본인 확인이 필요해 선물함에서 직접 신청해요. 할 일은 확인을 받고 톡캘린더에 넣어 드려요."}
     if pairs:
         out["search_pairs"] = pairs
     if schedule:
         out["schedule_text"] = "이번 쓸 날: " + " / ".join(
-            f"{_d(s['date']).month}월 {_d(s['date']).day}일({s['weekday']}) {s['area']} {s['label']}" for s in schedule)
+            f"{md(_d(s['date']), t)}({s['weekday']}) {s['area']} {s['label']}" for s in schedule)
     return out
 
 
@@ -474,7 +481,7 @@ def plan_here(gifts: list[dict], today: str, here: str, stores: dict | None = No
     for r in expired:
         e = _d(r["expires"])
         rest = r["text"].split("지났어요. ", 1)[-1]
-        text += f". {r['label']}{_jo(r['label'], '은', '는')} {e.month}월 {e.day}일에 만료돼 여기서 쓸 수 없어요. {rest}"
+        text += f". {r['label']}{_jo(r['label'], '은', '는')} {md(e, t)}에 만료돼 여기서 쓸 수 없어요. {rest}"
     out = {"today": t.isoformat(), "here": here, "plan": "지금 여기", "use": use, "brand_unknown": skipped, "text": text}
     if none:
         out["not_here"] = none
