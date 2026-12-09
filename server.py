@@ -32,7 +32,7 @@ import rules  # noqa: E402
 
 PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"]
 NAME = "가는 길 쿠폰"
-SERVER_INFO = {"name": "gift-on-the-way", "title": NAME, "version": "0.9.2"}
+SERVER_INFO = {"name": "gift-on-the-way", "title": NAME, "version": "0.9.3"}
 DESCRIPTION = (
     "선물함 쿠폰을 보면서 「이번 주에 갈 일 있겠지」 하다가 날짜를 넘긴 적 있나요? "
     "만료 30일 전부터 알림이 오지만 쓸 날과 장소는 여전히 내가 정해야 하죠. "
@@ -764,10 +764,24 @@ def _brief(args: dict) -> dict:
     if tasks:
         lines.append(f"할 일 {len(tasks)}개를 톡캘린더에 넣어 드릴까요?")
     nob = [rules.label("", g.get("name")) for g in gifts if not g.get("brand")]
-    return {"connected": connected, "reason": reason, "demo": len(demo), "calendar_read": cal, "from": t.isoformat(),
-            "to": end.isoformat(), "gifts": gifts, "events": ev, "refund_pending": pending, "no_brand": nob, "rows": plan.get("rows", []),
-            "schedule_text": plan.get("schedule_text"), "tasks": tasks, "search_first": plan.get("search_first"),
-            "search_pairs": plan.get("search_pairs"), "text": "\n".join(lines)}
+    # 결과를 짧게(12-09 Playground: 쿠폰 다섯 장 브리핑이 길어 빌더에서 잘림 → 에이전트가 츄파춥스 판정을 못 봄).
+    # 정리 글(text)에 판정·매장·주소·걷는 시간이 다 들어 있어 줄마다 쓸 날·매장 이름·길찾기 링크만 남기고 쿠폰·일정 원본은 뺀다.
+    rows = []
+    for r in plan.get("rows", []):
+        st = r.get("store") or {}
+        x = {"id": r.get("id"), "label": _lab(by_id.get(str(r.get("id")), {})) or r.get("label"), "plan": r.get("plan")}
+        for k in ("date", "from"):
+            if r.get(k):
+                x[k] = r[k]
+        if st.get("name"):
+            x["store"], x["route_link"] = st["name"], st.get("route_link")
+        rows.append(x)
+    out = {"connected": connected, "calendar_read": cal, "from": t.isoformat(), "to": end.isoformat(), "demo": len(demo),
+           "no_brand": nob, "rows": rows, "tasks": tasks, "text": "\n".join(lines)}
+    for k, v in (("reason", reason), ("refund_pending", pending), ("search_first", plan.get("search_first"))):
+        if v:
+            out[k] = v
+    return out
 
 
 def _hm(s: str, add: int = 0) -> str:
@@ -946,6 +960,11 @@ def _clean_args(x, key: str = ""):
 
 def call_tool(name: str, args: dict) -> dict:
     args = _clean_args(args or {})
+    for g in args.get("gifts") or []:   # 선물함 읽기가 준 시연용 예시 쿠폰을 다른 도구에 넣으면 이름에 [시연]을 달아 답 글에도 표시
+        if isinstance(g, dict) and (g.get("demo") is True or str(g.get("id", "")).startswith("demo-")):
+            nm = str(g.get("name") or "")
+            if not nm.startswith("[시연] "):
+                g["name"] = "[시연] " + nm if nm else "[시연] 쿠폰"
     try:
         if name == "PlanGiftUse":
             _need(args, "today", "gifts")
@@ -1035,7 +1054,7 @@ def handle(msg: dict) -> dict | None:
     elif method == "tools/call":
         try:
             out = call_tool(params.get("name"), params.get("arguments") or {})
-            result = {"content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False)}],
+            result = {"content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False, separators=(",", ":"))}],
                       "structuredContent": out, "isError": False}
         except ToolError as e:
             result = {"content": [{"type": "text", "text": str(e)}], "isError": True}

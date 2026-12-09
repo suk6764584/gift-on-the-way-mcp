@@ -154,6 +154,8 @@ def online(brand: str) -> bool:
 def label(brand: str | None, name: str | None) -> str:
     """보여 줄 쿠폰 이름. 이름이 브랜드로 시작하면 이름만(「이디야 이디야 쿠폰」 막기), 이름이 없으면 「브랜드 쿠폰」."""
     b, n = (brand or "").strip(), (name or "").strip()
+    if n.startswith("[시연] "):   # 시연용 예시 쿠폰은 표시를 맨 앞에(12-09 Playground: 지금 동네 답에 표시가 빠짐)
+        return "[시연] " + label(b, n[5:])
     if b:   # 선물하기 편의점 상품은 「농심)츄파춥스」처럼 제조사가 앞에 붙음 → 사용처를 알면 제조사 머리는 뗌(12-09)
         n = re.sub(r"^[^()\s]{1,10}\)\s*(?=\S)", "", n)
     if not n:
