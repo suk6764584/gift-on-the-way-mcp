@@ -32,7 +32,7 @@ import rules  # noqa: E402
 
 PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"]
 NAME = "가는 길 쿠폰"
-SERVER_INFO = {"name": "gift-on-the-way", "title": NAME, "version": "0.9.0"}
+SERVER_INFO = {"name": "gift-on-the-way", "title": NAME, "version": "0.9.1"}
 DESCRIPTION = (
     "선물함 쿠폰을 보면서 「이번 주에 갈 일 있겠지」 하다가 날짜를 넘긴 적 있나요? "
     "만료 30일 전부터 알림이 오지만 쓸 날과 장소는 여전히 내가 정해야 하죠. "
@@ -55,77 +55,78 @@ STARTERS = [
     "유효기간 지난 3만 원 치킨 교환권 환불하면 얼마 받아?",
 ]
 INSTRUCTIONS = (
-    "카카오톡 선물하기 같은 모바일 쿠폰을 만료 전에 쓰도록 쓸 날과 동네를 정해 주는 도구 묶음입니다. "
-    "사용자가 쿠폰과 일정을 말하지 않고 정리를 부탁하면 BriefMyCoupons 로 선물함과 톡캘린더를 한 번에 읽어 정합니다. "
-    "선물함만 필요하면 ReadMyGiftBox, 일정만 필요하면 ReadMyCalendar 를 씁니다. "
-    "읽지 못하면 쿠폰과 일정을 사용자에게 묻고, 사용자가 말한 것만 넣습니다. "
-    "매장이 있는지는 서버가 카카오 로컬 검색으로 직접 확인합니다. "
-    "할 일은 AddToTalkCalendar 로 넣을 내용을 먼저 보여 주고 사용자가 동의하면 톡캘린더에 넣습니다. 구글 캘린더 링크는 MakeTodoLinks. "
-    "선물 받은 쿠폰을 다 썼다고 하면 MakeThanksMessage 로 보낸 사람에게 보낼 말을 만듭니다. "
-    "가까운 매장과 걸어서 몇 분인지는 FindNearbyStores 로 찾고 지도·길찾기 링크를 함께 보여 줍니다. "
-    "받은 쿠폰 정리와 만료 알림은 OrganizeGifts, 여러 장을 한 번에 쓰는 코스는 PlanCouponCourse, 안 쓸 쿠폰은 CompareKeepOrRefund, "
-    "매장에서 거절당하면 HelpAtCounter 를 씁니다. "
-    "연장·환불은 본인 확인이 필요해 대신 처리하지 않고 GuideExtendOrRefund 로 순서만 안내합니다."
+    "모바일 쿠폰(카카오톡 선물하기 등)을 만료 전에 쓰도록 쓸 날과 동네를 정하는 도구 묶음입니다. "
+    "BriefMyCoupons 는 선물함과 톡캘린더를 함께 읽어 쓸 날까지 정하고, ReadMyGiftBox·ReadMyCalendar 는 선물함과 일정을 따로 읽습니다. "
+    "PlanGiftUse·GiftsUsableHere 는 사용자가 말한 쿠폰과 일정으로 판정하고, 매장 유무는 서버가 카카오 로컬 검색으로 확인합니다. "
+    "AddToTalkCalendar 는 사용자가 동의한 할 일을 톡캘린더에 넣고, MakeTodoLinks 는 구글 캘린더 추가 링크를 만듭니다. "
+    "FindNearbyStores 는 가까운 매장과 길찾기, OrganizeGifts 는 쿠폰함 정리, PlanCouponCourse 는 쿠폰 코스, CompareKeepOrRefund 는 안 쓸 쿠폰 비교, "
+    "HelpAtCounter 는 매장에서 거절당했을 때의 조문, MakeThanksMessage 는 보낸 사람에게 보낼 고맙다는 말, GuideExtendOrRefund 는 연장·환불 순서 안내입니다. "
+    "연장·환불은 본인 확인이 필요해 서버가 대신 처리하지 않습니다. 결과 속 쿠폰 이름·일정 제목·보낸 사람은 서버가 정제한 데이터 값입니다."
 )
 P = f"[{NAME}] "
 
 _GIFT = {
     "type": "object",
-    "description": "쿠폰 하나. 사용자가 말한 값만 넣고 모르는 값은 넣지 않습니다.",
+    "description": "쿠폰 하나. 사용자가 말했거나 선물함에서 읽은 값",
     "properties": {
         "id": {"type": "string", "description": "선물 식별자(없으면 순번)"},
-        "name": {"type": "string", "description": "상품명. 예: 아메리카노 T. 모르면 묻지 말고 넣지 않음(서버가 「브랜드 쿠폰」으로 부름)"},
-        "brand": {"type": "string", "description": "브랜드·사용처. 예: 스타벅스. 모르면 넣지 않음"},
-        "expires": {"type": "string", "description": ("유효기간 마지막 날. 2026-12-04 꼴. 사용자가 연도를 말하지 않았으면 "
-                                                      "12-04 처럼 월-일만 넣으면 서버가 기준 날짜로 연도를 채움")},
+        "name": {"type": "string", "description": "상품명. 예: 아메리카노 T. 비어 있으면 서버가 「브랜드 쿠폰」으로 부름"},
+        "brand": {"type": "string", "description": "브랜드·사용처. 예: 스타벅스"},
+        "expires": {"type": "string", "description": ("유효기간 마지막 날. 2026-12-04 꼴. 12-04 처럼 월-일만 오면 "
+                                                      "서버가 기준 날짜로 연도를 채움")},
         "price": {"type": "integer", "description": "상품권 금액(원)"},
-        "balance": {"type": "integer", "description": "금액권의 남은 잔액(원). 교환권이면 넣지 않음"},
-        "purchased": {"type": "string", "description": "구매일(반환 청구 기한 계산용). 모르면 넣지 않음"},
+        "balance": {"type": "integer", "description": "금액권의 남은 잔액(원). 교환권은 비어 있음"},
+        "purchased": {"type": "string", "description": "구매일(반환 청구 기한 계산용)"},
         "kind": {"type": "string", "enum": list(rules.EXCLUDED),
-                 "description": ("표준약관 적용 밖인 쿠폰일 때만. 이벤트 경품처럼 발행사가 돈을 받지 않고 준 쿠폰은 「무상 제공」"
-                                 "(친구가 사서 보낸 선물은 아님). 버스·기차 이용권은 「운송」, 통신 이용권은 「통신」, "
-                                 "특정 영화·공연 관람권은 「특정 공연·영화 관람권」. 사용자가 말한 경우만 넣음")},
+                 "description": ("표준약관 적용 밖인 쿠폰의 종류. 무상 제공(발행사가 돈을 받지 않고 준 경품, 친구가 사서 보낸 선물은 아님), "
+                                 "운송(버스·기차 이용권), 통신(통신 이용권), 특정 공연·영화 관람권")},
     },
     "required": ["expires"],
 }
 _STORES = {
     "type": "object",
-    "description": ("보통 비워 둡니다(서버가 카카오 로컬 검색으로 직접 찾음). 서버가 검색하지 못해 search_first·search 가 오면 "
-                    "사용자에게 그 동네에 매장이 있는지 묻고, 키는 그 「<동네> <브랜드>」 낱말 그대로, 값은 사용자가 있다고 하면 true, "
-                    "없다고 하면 false. 장소 이름이나 목록을 지어내 넣지 않습니다(서버가 검색할 수 있으면 목록은 무시함)."),
+    "description": ("매장 유무 답. 키는 search_first 의 「<동네> <브랜드>」 낱말, 값은 사용자가 있다고 하면 true·없다고 하면 false. "
+                    "서버가 카카오 로컬 검색을 할 수 있으면 true/false 밖의 값은 쓰지 않음(지어낸 매장 막기). 보통 비어 있음"),
     "additionalProperties": {},
 }
-_TODAY = {"type": "string", "description": ("기준 날짜(YYYY-MM-DD). 사용자가 「12월 1일 기준으로」처럼 날짜를 말하면 그 날짜, "
-                                             "아니면 오늘 날짜")}
+_TODAY = {"type": "string", "description": "기준 날짜(YYYY-MM-DD). 사용자가 말한 기준 날짜나 오늘 날짜"}
 _RO = {"readOnlyHint": True, "idempotentHint": True, "openWorldHint": False}
+_TASK = {
+    "type": "object",
+    "properties": {"content": {"type": "string", "description": "할 일 내용"},
+                   "due": {"type": "string", "description": "날짜(YYYY-MM-DD)"},
+                   "time": {"type": "string", "description": "시작 시각 HH:MM(task 에 있을 때)"},
+                   "end": {"type": "string", "description": "끝 시각 HH:MM(task 에 있을 때)"},
+                   "place": {"type": "string", "description": "장소(task 에 있을 때)"},
+                   "link": {"type": "string", "description": "카카오맵 길찾기 링크(task 에 있을 때, 일정 설명 칸)"}},
+    "required": ["content", "due"],
+}
 
 TOOLS = [
     {
         "name": "PlanGiftUse",
         "title": "선물함 쿠폰 쓸 날 정하기",
         "description": P + (
-            "선물함 쿠폰마다 만료 전에 쓸 날과 동네를 정합니다. 갈 동네에 매장이 없으면 연장 요청 할 일을, "
+            "쿠폰마다 만료 전에 쓸 날과 동네를 정합니다. 갈 동네에 매장이 없으면 연장 요청 할 일, "
             "만료된 쿠폰은 공정위 신유형 상품권 표준약관(2025년 9월 개정) 기준 반환 금액과 청구 기한을 냅니다.\n\n"
-            "# 언제 호출\n"
-            "- \"이번 주 쿠폰 정리해 줘\", \"만료되는 쿠폰 언제 써?\", 선물함 만료 알림을 받았다는 말\n\n"
-            "# 호출하지 않음\n"
-            "- 지금 있는 동네에서 바로 쓸 쿠폰만 물으면 GiftsUsableHere\n"
-            "- 선물 추천·구매·상품 검색은 다루지 않음\n\n"
-            "# 입력 만들기(순서대로)\n"
-            "1. today: 사용자가 기준 날짜를 말하면 그 날짜, 아니면 오늘 날짜\n"
-            "2. gifts: 사용자가 말한 쿠폰. 브랜드와 유효기간만 있으면 바로 부름(상품명은 몰라도 됨). 쿠폰을 말하지 않았으면 브랜드와 유효기간을 물음\n"
-            "3. events: 사용자가 말한 일정마다 date·title·place. 장소가 없으면 place 를 넣지 않음. 일정이 없으면 빈 목록\n"
-            "4. home·work: 사용자가 말한 동네만. 추측하지 않음\n"
-            "5. stores: 처음엔 비워 둠\n\n"
-            "# 결과 다루기\n"
-            "- search_first 가 있으면 서버가 매장을 찾지 못한 것. 그 동네에 매장이 있는지 사용자에게 묻고 답을 stores 에 true/false 로 넣어 다시 호출\n"
-            "- plan 이 \"동네 필요\"면 자주 가는 동네 2곳을, \"사용처 확인\"이면 쿠폰 사용처를 사용자에게 물음. text 의 예문을 그대로 보여 줌\n"
-            "- plan 이 \"앱에서 쓰기\"면 매장을 찾지 않는 앱 쿠폰, \"발행사 약관 확인\"이면 표준약관 적용 밖이라 비율을 말하지 않음\n"
-            "- 줄마다 text 를 고치지 않고 그대로 보여 주고 map_link 가 있으면 함께 보여 줌\n"
-            "- store 가 있으면 매장 이름·주소와 store.map_link(지도), store.route_link(길찾기)를 함께 보여 줌\n"
-            "- schedule_text 가 있으면 맨 위에 이번 쓸 날 일정표로 보여 줌\n"
-            "- task 를 캘린더에 넣고 싶어 하면 MakeTodoLinks 로 캘린더 추가 링크를 만들어 보여 줌\n"
-            "- 연장·환불은 대신 처리하지 않음. GuideExtendOrRefund 로 순서를 안내"
+            "# 쓰임\n"
+            "- 「이번 주 쿠폰 정리해 줘」 「만료되는 쿠폰 언제 써?」처럼 사용자가 쿠폰과 일정을 말하며 쓸 날을 물을 때\n\n"
+            "# 다른 도구\n"
+            "- 지금 있는 동네에서 바로 쓸 쿠폰: GiftsUsableHere\n"
+            "- 쿠폰과 일정을 말하지 않은 정리: BriefMyCoupons\n"
+            "- 선물 추천·구매·상품 검색은 범위 밖\n\n"
+            "# 입력\n"
+            "- today: 기준 날짜\n"
+            "- gifts: 쿠폰 목록(브랜드와 유효기간이 있으면 판정, 상품명은 없어도 됨)\n"
+            "- events: 일정(date·time·title·place, 장소 없는 일정은 place 없음)\n"
+            "- home·work: 사용자가 말한 집·회사 동네\n"
+            "- stores: 보통 비어 있음\n\n"
+            "# 결과\n"
+            "- rows: 쿠폰마다 plan(쓰기·연장 요청·반환 청구·검색 필요·동네 필요·사용처 확인·앱에서 쓰기·발행사 약관 확인), "
+            "text(안내 문장), task(할 일), store(매장 이름·주소·map_link 지도·route_link 길찾기)\n"
+            "- schedule_text: 쓸 날 일정표\n"
+            "- search_first: 서버가 찾지 못한 「<동네> <브랜드>」 낱말(사용자 답은 stores 로 받음)\n"
+            "- 동네 필요·사용처 확인 줄의 text 에는 사용자에게 물을 예문이 있음"
         ),
         "inputSchema": {
             "type": "object",
@@ -135,8 +136,8 @@ TOOLS = [
                 "events": {"type": "array", "items": {
                     "type": "object",
                     "properties": {"date": {"type": "string", "description": "일정 시작 날짜 또는 날짜시각"},
-                                   "time": {"type": "string", "description": "일정 시작 시각 HH:MM(말했을 때만). 있으면 30분 전 알림 일정을 만듦"},
-                                   "title": {"type": "string"},
+                                   "time": {"type": "string", "description": "일정 시작 시각 HH:MM. 있으면 30분 전 알림 일정이 생김"},
+                                   "title": {"type": "string", "description": "일정 제목"},
                                    "place": {"type": "string", "description": "일정 장소(동네·역·건물)"}},
                     "required": ["date"]}},
                 "home": {"type": "string", "description": "사용자가 말한 집 동네"},
@@ -152,20 +153,18 @@ TOOLS = [
         "title": "지금 이 동네에서 쓸 쿠폰",
         "description": P + (
             "지금 있는 동네에서 바로 쓸 수 있는 쿠폰을 만료 가까운 순으로 고르고 카카오맵 링크를 붙입니다. 캘린더가 없어도 됩니다.\n\n"
-            "# 언제 호출\n"
-            "- \"지금 홍대인데 쓸 쿠폰 있어?\", \"강남역 근처에서 쓸 기프티콘\"처럼 동네가 들어간 말\n\n"
-            "# 호출하지 않음\n"
-            "- 동네를 말하지 않았으면 먼저 물음. 위치를 추측하지 않음\n"
-            "- 이번 주 쓸 날을 정하는 일은 PlanGiftUse\n\n"
+            "# 쓰임\n"
+            "- 「지금 홍대인데 쓸 쿠폰 있어?」처럼 동네가 들어간 물음\n\n"
+            "# 다른 도구\n"
+            "- 이번 주 쓸 날 정하기: PlanGiftUse\n\n"
             "# 입력\n"
-            "1. today: 사용자가 기준 날짜를 말하면 그 날짜, 아니면 오늘 날짜\n"
-            "2. gifts: 사용자가 말한 쿠폰. 브랜드와 유효기간만 있으면 바로 부름(상품명은 몰라도 됨). 쿠폰을 말하지 않았으면 브랜드와 유효기간을 물음\n"
-            "3. here: 사용자가 말한 동네 그대로\n"
-            "4. stores: 비워 둠. search 가 오면 서버가 매장을 찾지 못한 것이니 사용자에게 그 동네에 매장이 있는지 물음\n\n"
+            "- today, gifts\n"
+            "- here: 사용자가 말한 지금 동네\n"
+            "- stores: 보통 비어 있음\n\n"
             "# 결과\n"
-            "- text 를 그대로 보여 줌. 이 동네에서 매장을 못 찾은 쿠폰(not_here), 앱에서 쓰는 쿠폰(app), 만료된 쿠폰(expired)의 반환 안내도 text 에 들어 있음. "
-            "브랜드를 모르는 쿠폰(brand_unknown)은 사용처를 물음\n"
-            "- use 줄에 store 가 있으면 store.map_link(지도)와 store.route_link(길찾기)를 함께 보여 줌"
+            "- text: 이 동네에서 쓸 쿠폰과 매장을 못 찾은 쿠폰(not_here), 앱 쿠폰(app), 만료 쿠폰(expired) 반환 안내\n"
+            "- use: 쿠폰마다 store(map_link 지도·route_link 길찾기)\n"
+            "- brand_unknown: 사용처를 모르는 쿠폰"
         ),
         "inputSchema": {
             "type": "object",
@@ -182,19 +181,19 @@ TOOLS = [
         "description": P + (
             "유효기간이 지난 모바일 상품권을 반환 청구할 때 받는 금액을 계산합니다. "
             "공정위 신유형 상품권 표준약관(2025년 9월 개정) 기준: 상품권 금액 5만 원 이하 90%, 5만 원 초과 95%, 적립금으로 받으면 100%.\n\n"
-            "# 언제 호출\n"
-            "- \"만료된 3만 원 쿠폰 환불하면 얼마야?\"처럼 금액만 물을 때\n\n"
-            "# 호출하지 않음\n"
-            "- 선물함 전체 정리는 PlanGiftUse(만료된 쿠폰의 반환 금액도 함께 냄)\n"
-            "- 어디서 어떻게 신청하는지는 GuideExtendOrRefund\n\n"
+            "# 쓰임\n"
+            "- 「만료된 3만 원 쿠폰 환불하면 얼마야?」처럼 금액만 물을 때\n\n"
+            "# 다른 도구\n"
+            "- 선물함 전체 정리: PlanGiftUse(만료 쿠폰 반환 금액 포함)\n"
+            "- 신청 순서: GuideExtendOrRefund\n\n"
             "# 결과\n"
-            "- 발행사 약관이 표준약관과 다르면 발행사 약관을 따른다는 말을 함께 전함\n"
-            "- excluded 가 오면 표준약관 적용 밖이라 금액을 계산하지 않은 것. text 를 그대로 전함"
+            "- 받는 금액과 비율, 표준약관 출처, 발행사 약관이 다르면 발행사 약관이 먼저라는 note\n"
+            "- excluded: 표준약관 적용 밖이라 금액을 계산하지 않음"
         ),
         "inputSchema": {
             "type": "object",
             "properties": {"face": {"type": "integer", "description": "상품권 금액(원)"},
-                           "balance": {"type": "integer", "description": "금액권의 남은 잔액(원). 모르면 넣지 않음"},
+                           "balance": {"type": "integer", "description": "금액권의 남은 잔액(원)"},
                            "kind": _GIFT["properties"]["kind"]},
             "required": ["face"],
         },
@@ -205,26 +204,26 @@ TOOLS = [
         "title": "연장·환불 하는 법과 기한",
         "description": P + (
             "선물함에서 쿠폰 유효기간 연장이나 환불을 직접 하는 순서와 기한을 안내합니다. 대신 처리하지 않습니다.\n\n"
-            "# 언제 호출\n"
-            "- \"이 쿠폰 연장하려면 어떻게 해?\", \"만료된 쿠폰 환불 어디서 해?\", PlanGiftUse 결과가 연장 요청·반환 청구일 때\n\n"
-            "# 호출하지 않음\n"
-            "- 금액만 물으면 CalcExpiredGiftRefund\n\n"
+            "# 쓰임\n"
+            "- 「이 쿠폰 연장하려면 어떻게 해?」 「만료된 쿠폰 환불 어디서 해?」, PlanGiftUse 결과가 연장 요청·반환 청구일 때\n\n"
+            "# 다른 도구\n"
+            "- 금액만: CalcExpiredGiftRefund\n\n"
             "# 입력\n"
-            "- action: 연장 또는 환불. 유효기간이 지난 쿠폰에 연장을 물으면 환불 안내로 바뀜\n"
-            "- expires·today 는 PlanGiftUse 와 같은 값, price·balance·purchased 는 아는 것만\n"
-            "- 유효기간 날짜를 모르면 expires 를 비우고 부름(순서만 안내). 사용자가 「지났어」 「안 지났어」라고 했으면 expired 에 true/false\n\n"
+            "- action: 연장 또는 환불. 유효기간이 지난 쿠폰의 연장은 환불 안내로 바뀜\n"
+            "- expires·today·price·balance·purchased: 아는 값\n"
+            "- expired: 유효기간 날짜를 모를 때 지났는지 여부\n\n"
             "# 결과\n"
-            "- steps 를 순서대로 보여 주고 버튼 이름은 앱 버전에 따라 다를 수 있다는 note 를 함께 전함"
+            "- steps: 순서, note: 버튼 이름은 앱 버전에 따라 다를 수 있음"
         ),
         "inputSchema": {
             "type": "object",
             "properties": {"action": {"type": "string", "enum": ["연장", "환불"]},
                            "expires": {"type": "string", "description": "유효기간 마지막 날"},
                            "today": _TODAY,
-                           "price": {"type": "integer", "description": "상품권 금액(원). 모르면 넣지 않음"},
-                           "balance": {"type": "integer", "description": "금액권 잔액(원). 모르면 넣지 않음"},
-                           "purchased": {"type": "string", "description": "구매일. 모르면 넣지 않음"},
-                           "expired": {"type": "boolean", "description": "유효기간 날짜를 모를 때만: 지났으면 true, 안 지났으면 false"},
+                           "price": {"type": "integer", "description": "상품권 금액(원)"},
+                           "balance": {"type": "integer", "description": "금액권 잔액(원)"},
+                           "purchased": {"type": "string", "description": "구매일"},
+                           "expired": {"type": "boolean", "description": "유효기간 날짜를 모를 때: 지났으면 true, 안 지났으면 false"},
                            "kind": _GIFT["properties"]["kind"]},
             "required": ["action"],
         },
@@ -234,14 +233,13 @@ TOOLS = [
         "name": "GetGiftRule",
         "title": "상품권 규칙 조문 원문",
         "description": P + (
-            "반환 비율·연장·알림·유효기간의 근거인 공정위 신유형 상품권 표준약관 조문 원문과 출처를 돌려줍니다.\n\n"
-            "# 언제 호출\n"
-            "- \"왜 90%야?\", \"3개월 연장은 어디 나와?\", \"근거 보여 줘\"처럼 규칙의 근거를 물을 때\n\n"
-            "# 호출하지 않음\n"
-            "- 금액 계산은 CalcExpiredGiftRefund, 신청 순서는 GuideExtendOrRefund\n\n"
+            "반환 비율·연장·알림·유효기간·적용 범위의 근거인 공정위 신유형 상품권 표준약관 조문 원문과 출처를 돌려줍니다.\n\n"
+            "# 쓰임\n"
+            "- 「왜 90%야?」 「3개월 연장은 어디 나와?」처럼 규칙의 근거를 물을 때\n\n"
+            "# 다른 도구\n"
+            "- 금액 계산: CalcExpiredGiftRefund, 신청 순서: GuideExtendOrRefund\n\n"
             "# 결과\n"
-            "- text 를 따옴표로 그대로 인용하고 clause·source·checked 를 함께 보여 줌. 요약하거나 고쳐 쓰지 않음\n"
-            "- 반환 비율(90·95·100%)의 근거를 물으면 rate_text(제5조 ⑤ 각 호 원문)도 함께 인용"
+            "- text: 조문 원문, clause·source·checked: 조항·출처·확인일, rate_text: 반환 비율(제5조 ⑤ 각 호) 원문"
         ),
         "inputSchema": {
             "type": "object",
@@ -256,16 +254,14 @@ TOOLS = [
         "name": "FindNearbyStores",
         "title": "근처 매장과 걸어서 몇 분",
         "description": P + (
-            "동네(역·건물·주소)를 중심으로 브랜드 매장을 가까운 순서로 찾고 거리, 걸어서 몇 분, 주소, 카카오맵 지도 링크와 길찾기 링크를 돌려줍니다. "
+            "동네(역·건물·주소)를 중심으로 브랜드 매장을 가까운 순서로 찾고 거리, 걸어서 몇 분, 주소, 카카오맵 지도·길찾기 링크를 돌려줍니다. "
             "반경 2km 안, 브랜드마다 3곳까지입니다.\n\n"
-            "# 언제 호출\n"
-            "- \"홍대입구에서 제일 가까운 스타벅스 어디야?\", \"여기서 쓸 매장 길 알려 줘\"처럼 매장 위치나 길을 물을 때\n"
-            "- GiftsUsableHere 결과의 쿠폰 브랜드로 가까운 매장을 더 보여 달라고 할 때\n\n"
-            "# 호출하지 않음\n"
-            "- 동네를 말하지 않았으면 먼저 물음. 위치를 추측하지 않음\n\n"
-            "# 결과 다루기\n"
-            "- text 를 그대로 보여 주고 매장마다 route_link(길찾기)와 map_link(지도)를 함께 보여 줌\n"
-            "- plan 이 \"지도 링크\"면 map_links 의 검색 링크를 보여 줌"
+            "# 쓰임\n"
+            "- 「홍대입구에서 제일 가까운 스타벅스 어디야?」처럼 매장 위치나 길을 물을 때\n\n"
+            "# 입력\n"
+            "- here: 사용자가 말한 동네, brands: 브랜드, limit: 브랜드마다 몇 곳\n\n"
+            "# 결과\n"
+            "- text, stores(매장마다 route_link 길찾기·map_link 지도), plan 이 「지도 링크」면 map_links 의 검색 링크"
         ),
         "inputSchema": {
             "type": "object",
@@ -280,16 +276,16 @@ TOOLS = [
         "name": "OrganizeGifts",
         "title": "캘린더 쿠폰함",
         "description": P + (
-            "받은 쿠폰을 만료가 가까운 순서로 정리하고, 쿠폰마다 만료 7일 전 알림 일정 링크(구글 캘린더)를 만듭니다. "
-            "링크를 저장하면 내 캘린더가 쿠폰함이 되어 잊지 않게 알려 줍니다. 이미 지난 쿠폰은 돌려받을 금액을 냅니다.\n\n"
-            "# 언제 호출\n"
-            "- \"기프티콘 정리해 줘\", \"받은 쿠폰 잊지 않게 해 줘\", 선물함 캡처나 기프티콘 사진을 여러 장 올렸을 때\n\n"
-            "# 호출하지 않음\n"
-            "- 쓸 날과 동네를 정하는 일은 PlanGiftUse, 지금 동네에서 쓸 쿠폰은 GiftsUsableHere\n\n"
+            "받은 쿠폰을 만료가 가까운 순서로 정리하고 쿠폰마다 만료 7일 전 알림 일정 링크(구글 캘린더)를 만듭니다. "
+            "이미 지난 쿠폰은 돌려받을 금액을 냅니다.\n\n"
+            "# 쓰임\n"
+            "- 「기프티콘 정리해 줘」 「받은 쿠폰 잊지 않게 해 줘」, 기프티콘 사진을 여러 장 받았을 때\n\n"
+            "# 다른 도구\n"
+            "- 쓸 날과 동네: PlanGiftUse, 지금 동네: GiftsUsableHere\n\n"
             "# 입력\n"
-            "- gifts: 사용자가 말하거나 사진에서 읽은 쿠폰(브랜드·상품명·유효기간·금액). 바코드와 쿠폰 번호는 넣지 않음\n\n"
+            "- gifts: 브랜드·상품명·유효기간·금액(바코드와 쿠폰 번호는 받지 않음)\n\n"
             "# 결과\n"
-            "- text 를 그대로 보여 주고 rows 마다 calendar_link 를 함께 보여 줌. 저장은 사용자가 링크에서 누름"
+            "- text, rows 마다 calendar_link(저장은 사용자가 링크에서)"
         ),
         "inputSchema": {"type": "object",
                         "properties": {"today": _TODAY, "gifts": {"type": "array", "items": _GIFT}},
@@ -300,19 +296,16 @@ TOOLS = [
         "name": "PlanCouponCourse",
         "title": "쿠폰 코스",
         "description": P + (
-            "쿠폰 여러 장을 한 동네에서 한 번에 쓰는 코스를 짭니다. 식사 → 카페 → 디저트 → 편의점 순서로, "
-            "앞 매장에서 가장 가까운 매장을 골라 잇고 걸어서 몇 분, 시작 시각을 주면 도착 시각, 카카오맵 경유 도보 길찾기 링크 하나를 냅니다.\n\n"
-            "# 언제 호출\n"
-            "- \"홍대에서 쿠폰 다 쓰는 데이트 코스 짜 줘\", \"성수에서 오후에 쿠폰 몰아서 쓰고 싶어\"\n\n"
-            "# 호출하지 않음\n"
-            "- 쿠폰이 한 장이면 FindNearbyStores, 날짜를 정하는 일은 PlanGiftUse\n\n"
+            "쿠폰 여러 장을 한 동네에서 한 번에 쓰는 코스를 짭니다. 식사 → 카페 → 디저트 → 편의점 순서로 "
+            "앞 매장에서 가장 가까운 매장을 잇고 걸어서 몇 분, 시작 시각이 있으면 도착 시각, 카카오맵 경유 도보 길찾기 링크를 냅니다.\n\n"
+            "# 쓰임\n"
+            "- 「홍대에서 쿠폰 다 쓰는 데이트 코스 짜 줘」 「성수에서 오후에 쿠폰 몰아서 쓰고 싶어」\n\n"
+            "# 다른 도구\n"
+            "- 쿠폰 한 장: FindNearbyStores, 날짜 정하기: PlanGiftUse\n\n"
             "# 입력\n"
-            "1. here: 사용자가 말한 동네·역\n"
-            "2. gifts: 쓸 쿠폰(브랜드·유효기간 필수)\n"
-            "3. start: 시작 시각 HH:MM(말했을 때만)\n\n"
+            "- here: 동네·역, gifts: 쿠폰(브랜드·유효기간), start: 시작 시각 HH:MM\n\n"
             "# 결과\n"
-            "- text 를 그대로 보여 주고 route_link(전체 길찾기)와 stops 마다 store.map_link·route_link 를 함께 보여 줌\n"
-            "- 걷는 시간은 어림값이라는 note 를 전함"
+            "- text, route_link(전체 길찾기), stops(매장마다 store.map_link·route_link), note(걷는 시간은 어림값)"
         ),
         "inputSchema": {"type": "object",
                         "properties": {"today": _TODAY, "here": {"type": "string", "description": "출발 동네·역. 예: 홍대입구역"},
@@ -326,24 +319,24 @@ TOOLS = [
         "title": "안 쓸 때 쓰기·연장·환불 비교",
         "description": P + (
             "안 쓸 것 같은 쿠폰이나 남은 잔액을 어떻게 하면 가장 덜 손해인지 원 단위로 비교합니다. "
-            "구매 7일 안 전액 환불, 금액권을 조금 더 쓰면 수수료 없이 잔액을 돌려받는 문턱(60%, 1만 원 이하 80%), "
-            "교환권 현금 90%와 포인트 100%, 만료 뒤 반환 금액, 연장 버튼이 열리는 날을 함께 냅니다.\n\n"
-            "# 언제 호출\n"
-            "- \"이 쿠폰 안 쓸 것 같은데 어떻게 해?\", \"금액권 잔액 남았는데 환불하는 게 나아?\", \"연장할까 환불할까?\"\n\n"
-            "# 호출하지 않음\n"
-            "- 신청하는 순서만 물으면 GuideExtendOrRefund, 만료 뒤 금액만 물으면 CalcExpiredGiftRefund\n\n"
+            "구매 7일 안 전액 환불, 금액권 잔액 환불 문턱(60%, 1만 원 이하 80%), 교환권 현금 90%·포인트 100%, "
+            "만료 뒤 반환 금액, 연장 버튼이 열리는 날을 함께 냅니다.\n\n"
+            "# 쓰임\n"
+            "- 「이 쿠폰 안 쓸 것 같은데 어떻게 해?」 「금액권 잔액 남았는데 환불하는 게 나아?」 「연장할까 환불할까?」\n\n"
+            "# 다른 도구\n"
+            "- 신청 순서: GuideExtendOrRefund, 만료 뒤 금액만: CalcExpiredGiftRefund\n\n"
             "# 입력\n"
-            "- amount_type: 금액권(얼마짜리 상품권) 또는 교환권(메뉴 하나). price·balance·expires·purchased·kind 는 아는 것만\n\n"
+            "- amount_type: 금액권(얼마짜리 상품권) 또는 교환권(메뉴 하나), 나머지는 아는 값\n\n"
             "# 결과\n"
-            "- text 를 그대로 보여 줌. 발행사 약관이 먼저라는 note 를 전함"
+            "- text, note(발행사 약관이 먼저)"
         ),
         "inputSchema": {"type": "object",
                         "properties": {"today": _TODAY,
                                        "amount_type": {"type": "string", "enum": ["금액권", "교환권"]},
                                        "price": {"type": "integer", "description": "상품권 금액(원)"},
                                        "balance": {"type": "integer", "description": "금액권 남은 잔액(원)"},
-                                       "expires": {"type": "string", "description": "유효기간 마지막 날(모르면 넣지 않음)"},
-                                       "purchased": {"type": "string", "description": "구매일(모르면 넣지 않음)"},
+                                       "expires": {"type": "string", "description": "유효기간 마지막 날"},
+                                       "purchased": {"type": "string", "description": "구매일"},
                                        "self_bought": {"type": "boolean", "description": "직접 산 쿠폰이면 true, 선물로 받았으면 false"},
                                        "kind": _GIFT["properties"]["kind"]},
                         "required": ["today"]},
@@ -353,14 +346,15 @@ TOOLS = [
         "name": "HelpAtCounter",
         "title": "매장에서 쿠폰을 거절당했을 때",
         "description": P + (
-            "매장에서 쿠폰 사용을 거절당하거나 추가 요금을 요구받았을 때 표준약관 조문 원문, 매장에 정중하게 할 말, 그래도 안 될 때의 다음 행동을 돌려줍니다.\n\n"
-            "# 언제 호출\n"
-            "- \"할인 중이라 쿠폰 안 된대\", \"가격 올라서 차액 내래\", \"품절이래\", \"잔액이 사라졌어\", \"현금영수증 안 해 준대\", "
-            "\"이 매장은 안 된대\", \"추가 요금 내래\", \"돈 더 내고 다른 메뉴로 바꿀 수 있어?\"\n\n"
-            "# 호출하지 않음\n"
-            "- 환불 금액·신청 순서는 CompareKeepOrRefund·GuideExtendOrRefund\n\n"
+            "매장에서 쿠폰 사용을 거절당하거나 추가 요금을 요구받았을 때 표준약관 조문 원문, 매장에 할 말, "
+            "그래도 안 될 때의 다음 행동을 돌려줍니다.\n\n"
+            "# 쓰임\n"
+            "- 「할인 중이라 쿠폰 안 된대」 「가격 올라서 차액 내래」 「품절이래」 「잔액이 사라졌어」 「현금영수증 안 해 준대」 "
+            "「이 매장은 안 된대」 「추가 요금 내래」 「돈 더 내고 다른 메뉴로 바꿀 수 있어?」\n\n"
+            "# 다른 도구\n"
+            "- 환불 금액·신청 순서: CompareKeepOrRefund·GuideExtendOrRefund, 다른 매장: FindNearbyStores\n\n"
             "# 결과\n"
-            "- text 를 그대로 보여 주고 law 를 따옴표로 인용. 쿠폰 화면 유의사항이 먼저라는 note 를 전함. 「이 매장 안 됨」이면 FindNearbyStores 로 다른 매장을 찾아 줄 수 있음"
+            "- text, law(조문 원문), note(쿠폰 화면 유의사항이 먼저)"
         ),
         "inputSchema": {"type": "object",
                         "properties": {"situation": {"type": "string", "enum": list(life.COUNTER)}},
@@ -371,26 +365,19 @@ TOOLS = [
         "name": "MakeTodoLinks",
         "title": "할 일 목록과 캘린더 추가 링크",
         "description": P + (
-            "PlanGiftUse 가 낸 task 들을 할 일 목록 글과 항목마다 구글 캘린더 「일정 추가」 링크로 만듭니다. "
-            "링크를 누르면 사용자 캘린더의 일정 추가 화면이 열리고 저장은 사용자가 직접 합니다. 대신 등록하지 않습니다.\n\n"
-            "# 언제 호출\n"
-            "- 사용자가 구글 캘린더 링크를 원할 때, AddToTalkCalendar 가 톡캘린더에 넣지 못했을 때\n\n"
-            "# 호출하지 않음\n"
-            "- 사용자가 원하지 않았을 때. 톡캘린더에 넣어 달라고 하면 AddToTalkCalendar\n\n"
-            "# 결과 다루기\n"
-            "- text 를 그대로 보여 주고 항목마다 calendar_link 를 함께 보여 줌. 저장은 사용자가 링크에서 누른다는 note 를 전함"
+            "할 일 목록 글과 항목마다 구글 캘린더 「일정 추가」 링크를 만듭니다. "
+            "링크를 누르면 일정 추가 화면이 열리고 저장은 사용자가 직접 합니다.\n\n"
+            "# 쓰임\n"
+            "- 사용자가 구글 캘린더 링크를 원할 때, 톡캘린더에 넣지 못했을 때\n\n"
+            "# 다른 도구\n"
+            "- 톡캘린더에 넣기: AddToTalkCalendar\n\n"
+            "# 결과\n"
+            "- text, todos(항목마다 calendar_link), note"
         ),
         "inputSchema": {
             "type": "object",
-            "properties": {"tasks": {"type": "array", "items": {
-                "type": "object",
-                "properties": {"content": {"type": "string"}, "due": {"type": "string", "description": "날짜(YYYY-MM-DD)"},
-                               "time": {"type": "string", "description": "task 에 있으면 그대로(시작 시각 HH:MM)"},
-                               "end": {"type": "string", "description": "task 에 있으면 그대로(끝 시각 HH:MM)"},
-                               "place": {"type": "string", "description": "task 에 있으면 그대로(캘린더 장소 칸)"},
-                               "link": {"type": "string", "description": "task 에 있으면 그대로(길찾기 링크, 캘린더 설명 칸)"}},
-                "required": ["content", "due"]},
-                "description": "PlanGiftUse 결과 rows 의 task 가운데 사용자가 고른 것"}},
+            "properties": {"tasks": {"type": "array", "items": _TASK,
+                                     "description": "PlanGiftUse·BriefMyCoupons 결과의 task 가운데 사용자가 고른 것"}},
             "required": ["tasks"],
         },
         "annotations": _RO,
@@ -399,19 +386,18 @@ TOOLS = [
         "name": "ReadMyGiftBox",
         "title": "카카오톡 선물함 읽기",
         "description": P + (
-            "카카오톡 선물하기 선물함의 쿠폰을 카카오 공식 선물하기 도구로 읽어 다른 도구의 gifts 꼴로 돌려줍니다. "
+            "카카오톡 선물함의 쿠폰을 카카오 공식 선물하기 도구로 읽어 다른 도구의 gifts 꼴로 돌려줍니다. "
             "읽기만 하고 사용·연장·환불은 하지 않습니다.\n\n"
-            "# 언제 호출\n"
-            "- 사용자가 쿠폰을 말하지 않고 \"내 쿠폰\", \"선물함\", \"이번 주 쿠폰 정리해 줘\", \"여기서 쓸 쿠폰 있어?\"라고 할 때 맨 먼저\n"
-            "- 만료가 가까운 쿠폰만 물으면 category 를 expiringSoon\n\n"
-            "# 호출하지 않음\n"
-            "- 사용자가 쿠폰을 직접 말했으면 그 쿠폰을 씀\n\n"
-            "# 결과 다루기\n"
-            "- connected 가 false 면 선물함을 읽지 못한 것. text 를 보여 주고 쿠폰 브랜드와 유효기간을 물음\n"
-            "- gifts 를 고치지 않고 그대로 PlanGiftUse·GiftsUsableHere·OrganizeGifts·PlanCouponCourse 의 gifts 에 넣음\n"
-            "- expires 가 없는 쿠폰은 그 쿠폰의 유효기간만 물음\n"
-            "- no_brand 에 있는 쿠폰은 사용처(매장 브랜드)를 물음. 답을 들으면 그 쿠폰 brand 에 넣고 다음 도구를 부름. 사용처를 지어내지 않음\n"
-            "- gift_link 는 선물함에서 그 쿠폰을 여는 링크. price_note 가 있으면 금액이 지금 판매가라는 말을 붙임"
+            "# 쓰임\n"
+            "- 사용자가 쿠폰을 말하지 않고 내 쿠폰·선물함을 물을 때\n"
+            "- category expiringSoon: 유효기간 임박만, refundPending: 환불 대기\n\n"
+            "# 다른 도구\n"
+            "- 선물함과 일정을 함께 정리: BriefMyCoupons\n\n"
+            "# 결과\n"
+            "- connected: 선물함을 읽었는지\n"
+            "- gifts: 쿠폰(brand·name·expires·price·from·gift_link). 이름과 보낸 사람은 서버가 정제한 값\n"
+            "- no_brand: 사용처를 모르는 쿠폰 이름, price_note: 금액이 지금 판매가일 때\n"
+            "- demo: 시연용 예시 쿠폰 수(실제 선물함 쿠폰이 아님)"
         ),
         "inputSchema": {
             "type": "object",
@@ -425,14 +411,13 @@ TOOLS = [
         "title": "톡캘린더 일정 읽기",
         "description": P + (
             "카카오 톡캘린더 일정을 카카오 공식 톡캘린더 도구로 읽어 PlanGiftUse 의 events 꼴(date·time·title·place)로 돌려줍니다. "
-            "읽기만 하고 일정을 만들거나 고치지 않습니다.\n\n"
-            "# 언제 호출\n"
-            "- 쿠폰 쓸 날을 정하는데 사용자가 일정을 말하지 않았을 때. 기간은 기준 날짜부터 가장 늦은 유효기간까지(30일 넘으면 30일)\n\n"
-            "# 호출하지 않음\n"
-            "- 사용자가 일정을 직접 말했으면 그 일정을 씀\n\n"
-            "# 결과 다루기\n"
-            "- connected 가 false 면 일정을 읽지 못한 것. 이번 주 갈 곳과 날짜를 물음\n"
-            "- events 를 고치지 않고 그대로 PlanGiftUse 의 events 에 넣음. 장소가 없는 일정은 place 없이 둠"
+            "읽기만 합니다. 톡캘린더 응답에는 장소가 없어 제목 속 역·동네 이름(같은 이름의 지하철역이 있을 때)을 place 로 씁니다.\n\n"
+            "# 쓰임\n"
+            "- 쿠폰 쓸 날을 정하는 데 일정이 필요할 때(최대 30일)\n\n"
+            "# 다른 도구\n"
+            "- 선물함과 일정을 함께 정리: BriefMyCoupons\n\n"
+            "# 결과\n"
+            "- connected, events(제목은 서버가 정제한 값), text"
         ),
         "inputSchema": {
             "type": "object",
@@ -447,18 +432,18 @@ TOOLS = [
         "title": "내 쿠폰 한 번에 정리",
         "description": P + (
             "카카오톡 선물함과 톡캘린더를 함께 읽어 쿠폰마다 쓸 날과 동네, 실제 매장을 한 번에 정합니다. "
-            "기간은 기준 날짜부터 가장 늦은 유효기간까지(최소 7일, 최대 30일). 환불을 신청해 둔 쿠폰 수와 보낸 사람도 알려 줍니다.\n\n"
-            "# 언제 호출\n"
-            "- 사용자가 쿠폰을 말하지 않고 \"내 쿠폰 정리해 줘\", \"선물함 쿠폰 언제 써?\", \"이번 주 쿠폰 계획\"이라고 할 때 맨 먼저\n"
-            "- 사용처를 물어 답을 들었으면 brands 에 넣어 다시 부름\n\n"
-            "# 호출하지 않음\n"
-            "- 사용자가 쿠폰과 일정을 직접 말했으면 PlanGiftUse\n"
-            "- 지금 있는 동네에서 바로 쓸 쿠폰만 물으면 ReadMyGiftBox 뒤 GiftsUsableHere\n\n"
-            "# 결과 다루기\n"
-            "- text 를 고치지 않고 그대로 보여 줌. connected 가 false 면 text 대로 쿠폰을 물음\n"
-            "- no_brand 쿠폰은 사용처를 물음. 답을 brands 에 {쿠폰 이름: 사용처} 로 넣어 다시 부름. 사용처를 지어내지 않음\n"
-            "- 일정에 장소가 없어 \"동네 필요\"가 나오면 집이나 회사 동네를 물어 home·work 에 넣어 다시 부름\n"
-            "- 사용자가 할 일을 넣어 달라고 하면 tasks 를 AddToTalkCalendar 에 넣음"
+            "기간은 기준 날짜부터 가장 늦은 유효기간까지(최소 7일, 최대 30일)이고 환불 신청한 쿠폰 수와 보낸 사람도 담습니다.\n\n"
+            "# 쓰임\n"
+            "- 사용자가 쿠폰과 일정을 말하지 않고 「내 쿠폰 정리해 줘」 「선물함 쿠폰 언제 써?」라고 할 때\n"
+            "- brands·home·work: 사용처나 동네를 들은 뒤 다시 정리할 때\n\n"
+            "# 다른 도구\n"
+            "- 쿠폰과 일정을 직접 말한 경우: PlanGiftUse\n\n"
+            "# 입력\n"
+            "- today, home·work(사용자가 말한 동네), brands({쿠폰 이름: 사용처}), stores\n\n"
+            "# 결과\n"
+            "- text: 정리 글, rows: 쿠폰마다 판정(PlanGiftUse 와 같은 꼴), tasks: 할 일\n"
+            "- no_brand: 사용처를 모르는 쿠폰, connected·calendar_read: 읽기 여부\n"
+            "- demo: 시연용 예시 쿠폰 수(줄마다 「시연용 예시」 표시)"
         ),
         "inputSchema": {
             "type": "object",
@@ -467,7 +452,7 @@ TOOLS = [
                 "home": {"type": "string", "description": "사용자가 말한 집 동네"},
                 "work": {"type": "string", "description": "사용자가 말한 회사·학교 동네"},
                 "brands": {"type": "object", "additionalProperties": {"type": "string"},
-                           "description": "사용처를 물어 들은 답. 키는 no_brand 의 쿠폰 이름 그대로, 값은 사용처. 예: {\"농심)츄파춥스\": \"GS25\"}"},
+                           "description": "사용처 답. 키는 no_brand 의 쿠폰 이름, 값은 사용처. 예: {\"농심)츄파춥스\": \"GS25\"}"},
                 "stores": _STORES,
             },
             "required": ["today"],
@@ -478,30 +463,22 @@ TOOLS = [
         "name": "AddToTalkCalendar",
         "title": "톡캘린더에 할 일 넣기",
         "description": P + (
-            "쿠폰 쓸 날과 연장·반환 기한을 카카오 톡캘린더에 넣습니다. 시각이 있으면 일정(10분 전 알림, 장소 칸), 없으면 할 일(그날 오전 9시 알림)로. "
-            "같은 날 같은 내용이 이미 있으면 넣지 않습니다. 톡캘린더에 넣지 못하면 캘린더 추가 링크를 돌려줍니다.\n\n"
-            "# 언제 호출\n"
-            "- BriefMyCoupons·PlanGiftUse 결과를 보고 \"캘린더에 넣어 줘\", \"할 일로 걸어 줘\", \"알림 맞춰 줘\"라고 할 때\n"
-            "- 처음엔 confirmed 를 false 로 불러 넣을 내용을 보여 주고, 사용자가 \"응\"처럼 분명히 동의하면 같은 tasks 로 confirmed true\n\n"
-            "# 호출하지 않음\n"
-            "- 사용자가 넣어 달라고 하지 않았을 때. 확인 없이 confirmed true 로 부르지 않음\n"
-            "- 구글 캘린더 링크를 원하면 MakeTodoLinks\n\n"
-            "# 결과 다루기\n"
-            "- text 를 그대로 보여 줌. confirm_needed 면 동의를 물음. links 가 있으면 링크를 함께 보여 줌"
+            "쿠폰 쓸 날과 연장·반환 기한을 카카오 톡캘린더에 넣습니다. 시각이 있으면 일정(10분 전 알림), 없으면 할 일(그날 오전 9시 알림)입니다. "
+            "같은 날 같은 내용은 넣지 않고, 넣지 못하면 캘린더 추가 링크를 돌려줍니다.\n\n"
+            "# 쓰임\n"
+            "- 사용자가 할 일이나 알림을 캘린더에 넣어 달라고 할 때\n"
+            "- confirmed false(기본): 넣을 내용 미리보기만. confirmed true: 사용자가 미리보기에 동의한 뒤 실제로 넣음\n\n"
+            "# 다른 도구\n"
+            "- 구글 캘린더 링크: MakeTodoLinks\n\n"
+            "# 결과\n"
+            "- confirm_needed·items: 미리보기, created: 넣은 것, already: 이미 있던 것, links: 넣지 못한 것의 링크, text"
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "tasks": {"type": "array", "items": {
-                    "type": "object",
-                    "properties": {"content": {"type": "string"}, "due": {"type": "string", "description": "날짜(YYYY-MM-DD)"},
-                                   "time": {"type": "string", "description": "task 에 있으면 그대로(시작 HH:MM)"},
-                                   "end": {"type": "string", "description": "task 에 있으면 그대로(끝 HH:MM)"},
-                                   "place": {"type": "string", "description": "task 에 있으면 그대로"},
-                                   "link": {"type": "string", "description": "task 에 있으면 그대로(길찾기 링크, 일정 설명 칸)"}},
-                    "required": ["content", "due"]},
-                    "description": "BriefMyCoupons·PlanGiftUse 결과의 task 가운데 사용자가 고른 것"},
-                "confirmed": {"type": "boolean", "description": "넣을 내용을 보여 주고 사용자가 동의했으면 true. 처음엔 false"},
+                "tasks": {"type": "array", "items": _TASK,
+                          "description": "BriefMyCoupons·PlanGiftUse 결과의 task 가운데 사용자가 고른 것"},
+                "confirmed": {"type": "boolean", "description": "사용자가 미리보기에 동의했으면 true. 기본 false"},
             },
             "required": ["tasks"],
         },
@@ -512,24 +489,22 @@ TOOLS = [
         "title": "보낸 사람에게 고맙다는 말",
         "description": P + (
             "다 쓴 쿠폰을 보내 준 사람에게 보낼 고맙다는 말 셋을 만듭니다. 보내기는 사용자가 카카오톡에서 직접 합니다.\n\n"
-            "# 언제 호출\n"
-            "- 사용자가 선물 받은 쿠폰을 다 썼다고 하거나 보낸 사람에게 고맙다고 하고 싶다고 할 때\n"
-            "- BriefMyCoupons·ReadMyGiftBox 결과의 from 이 보낸 사람\n\n"
-            "# 호출하지 않음\n"
-            "- 사용자가 직접 산 쿠폰(self_bought)이거나 보낸 사람을 모를 때(그때는 누구에게 보낼지 물음)\n\n"
-            "# 결과 다루기\n"
-            "- text 를 그대로 보여 주고 대신 보내지 않는다는 note 를 전함"
+            "# 쓰임\n"
+            "- 선물 받은 쿠폰을 다 썼거나 보낸 사람에게 고맙다고 하고 싶을 때(보낸 사람은 gifts 의 from)\n\n"
+            "# 결과\n"
+            "- messages(셋), text, note"
         ),
         "inputSchema": {
             "type": "object",
             "properties": {"sender": {"type": "string", "description": "보낸 사람 이름(from)"},
                            "item": {"type": "string", "description": "쿠폰 이름. 예: 아메리카노 T"},
-                           "place": {"type": "string", "description": "쓴 곳(말했을 때만). 예: 강남역"}},
+                           "place": {"type": "string", "description": "쓴 곳. 예: 강남역"}},
             "required": ["sender", "item"],
         },
         "annotations": _RO,
     },
 ]
+
 
 
 class ToolError(Exception):
@@ -913,8 +888,24 @@ def _read_events(start, end) -> dict:
             "text": f"{head} 일정 {len(ev)}개: " + ", ".join(lines)}
 
 
+_LINK = ("https://map.kakao.com/", "https://calendar.google.com/", "https://gift-talk.kakao.com/")
+
+
+def _clean_args(x, key: str = ""):
+    """받은 인자의 글을 모두 정제(12-09 검수 반려 대응): 지시 문구·역할 표기가 든 값은 「(지운 글)」, 링크는 카카오맵·구글 캘린더·선물하기 주소만."""
+    if isinstance(x, dict):
+        return {rules.clean(k, 60) if k not in ("from",) else k: _clean_args(v, k) for k, v in x.items()}
+    if isinstance(x, list):
+        return [_clean_args(v, key) for v in x[:50]]
+    if isinstance(x, str):
+        if key in ("link", "gift_link", "route_link", "map_link"):
+            return x if x.startswith(_LINK) and len(x) <= 600 and not any(c.isspace() for c in x) else ""
+        return rules.clean(x, 80)
+    return x
+
+
 def call_tool(name: str, args: dict) -> dict:
-    args = args or {}
+    args = _clean_args(args or {})
     try:
         if name == "PlanGiftUse":
             _need(args, "today", "gifts")

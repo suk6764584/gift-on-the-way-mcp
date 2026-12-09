@@ -38,8 +38,20 @@ class Unavailable(Exception):
     """선물함·일정을 읽을 수 없음(설정 없음·토큰 끊김·게이트웨이 오류). 말로 받는 길로 넘어간다."""
 
 
+_START = time.time()
+
+
 def enabled() -> bool:
-    return bool(os.environ.get("PLAYMCP_REFRESH_TOKEN"))
+    """refresh 토큰이 있고 서버가 뜬 지 PLAYMCP_WARMUP_MIN 분(기본 30)이 지났을 때만.
+    12-09: 릴리즈에는 설정이 함께 저장되고 검수 때 컨테이너가 떠 도구를 부른다 → 검수 중에 refresh 토큰을 쓰면 새것으로 바뀌어
+    배포한 서버의 토큰이 죽는다. 검수 컨테이너는 짧게 떠 있다가 내려가므로 뜬 직후에는 토큰을 쓰지 않는다."""
+    if not os.environ.get("PLAYMCP_REFRESH_TOKEN"):
+        return False
+    try:
+        warm = float(os.environ.get("PLAYMCP_WARMUP_MIN", "30"))
+    except ValueError:
+        warm = 30.0
+    return time.time() - _START >= warm * 60
 
 
 def _state_path() -> Path:
@@ -195,7 +207,8 @@ def _call(name: str, args: dict) -> dict:
         if code == 401:
             raise Unavailable("선물함 연결이 거절됐어요(401)")
     if res.get("isError"):
-        raise Unavailable("카카오 도구가 오류를 돌려줬어요: " + " ".join(c.get("text", "") for c in res.get("content", []))[:200])
+        import rules
+        raise Unavailable("카카오 도구가 오류를 돌려줬어요: " + rules.clean(" ".join(c.get("text", "") for c in res.get("content", [])), 120))
     if isinstance(res.get("structuredContent"), dict):
         return res["structuredContent"]
     text = " ".join(c.get("text", "") for c in res.get("content", []) if c.get("type") == "text").strip()
@@ -276,6 +289,9 @@ def to_gift(item: dict, i: int) -> dict:
     link = item.get("link") if str(item.get("link") or "").startswith("https://gift-talk.kakao.com/") else None
     tid = re.search(r"trade_no=(\w+)", link or "")
     g = {"id": str(_pick(item, "id", "giftId", "orderId") or (tid.group(1) if tid else i + 1))}
+    import rules   # 카카오에서 읽은 글도 정제(12-09 검수 반려)
+    name = rules.clean(name, 60) if name else None
+    brand = rules.clean(brand, 30) if brand else None
     brand = brand or (_store_brand(name) if name else None)
     if brand:
         g["brand"] = str(brand)
@@ -293,7 +309,7 @@ def to_gift(item: dict, i: int) -> dict:
     if sender == "나":   # 나에게 선물 = 내가 산 것(7일 청약철회 돈이 나에게)
         g["self_bought"] = True
     elif sender:
-        g["from"] = sender   # 보낸 사람(다 쓰면 감사 한마디, 12-07 사용자 선택)
+        g["from"] = rules.clean(sender, 20)   # 보낸 사람(다 쓰면 감사 한마디, 12-07 사용자 선택)
     if link:
         g["gift_link"] = link   # 선물함에서 그 쿠폰을 여는 링크(사용처·바코드는 거기서 사용자가 봄)
     return g
@@ -324,7 +340,7 @@ def gift_box(category: str = "received") -> dict:
                 if p:
                     g["price"], g["price_note"] = p, "선물하기 지금 판매가(산 값과 다를 수 있음)"
     return {"count": raw.get("unusedGiftCount"), "gifts": gifts, "raw_fields": sorted({k for it in items if isinstance(it, dict) for k in it}),
-            "kakao_text": raw.get("description"), "giftbox_link": raw.get("link")}
+            "kakao_text": _clean(raw.get("description")), "giftbox_link": raw.get("link") if str(raw.get("link") or "").startswith("https://gift-talk.kakao.com/") else None}
 
 
 def to_event(item: dict) -> dict | None:
@@ -347,6 +363,11 @@ def to_event(item: dict) -> dict | None:
     if place:
         ev["place"] = str(place)
     return ev
+
+
+def _clean(x, n: int = 80):
+    import rules
+    return rules.clean(x, n) if x else x
 
 
 def refund_pending() -> int | None:
@@ -424,7 +445,8 @@ def md_events(text: str) -> list[dict]:
         m = re.search(r"(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}):(\d{2}))?", f.get("기간", ""))
         if not m:
             continue
-        ev = {"date": m.group(1), "title": title or "일정"}
+        import rules
+        ev = {"date": m.group(1), "title": rules.clean(title, 50) or "일정"}
         if m.group(2) and f.get("All Day", "").lower() != "true":
             ev["time"] = f"{m.group(2)}:{m.group(3)}"
         place = next((f[k] for k in _PLACE_KEYS if f.get(k)), None)
@@ -441,7 +463,7 @@ def events(start: str, end: str) -> dict:
     if isinstance(raw, dict) and isinstance(raw.get("text"), str):   # 실제 꼴(마크다운)
         out = md_events(raw["text"])
         return {"events": out, "raw_fields": ["text(마크다운)"],
-                "kakao_text": None if out else raw["text"].lstrip("# ").strip()}
+                "kakao_text": None if out else _clean(raw["text"].lstrip("# ").strip())}
     items = raw if isinstance(raw, list) else None
     for k in ("events", "items", "data", "list", "result"):
         if items is None and isinstance(raw.get(k), list):

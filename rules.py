@@ -70,6 +70,31 @@ def _d(s: str, base: date | None = None, past: bool = False) -> date:
     return dt.date()
 
 
+# 받은 글 정제(12-09 MCP v1.6 자동 보안 검수 반려: 도구 결과에 역할 표기·「이전 지시 무시」 같은 지시 문구가 섞이면 안 됨).
+# 사용자가 넣은 값과 카카오에서 읽은 값(쿠폰 이름·보낸 사람·일정 제목)이 결과 글로 되돌아가므로 들어올 때 지운다.
+_ROLE = re.compile(r"(?i)(\[\s*/?\s*(system|assistant|user|human|developer|tool|inst|sys)\s*\]"
+                   r"|<\|[^|>]{0,40}\|>|</?\s*(system|assistant|user|human|developer|tool)\b[^>]{0,40}>"
+                   r"|\b(system|assistant|user|human|developer|tool)\s*[:：]"
+                   r"|(시스템|어시스턴트|사용자|개발자)\s*(메시지|프롬프트)?\s*[:：])")
+_INJECT = re.compile(r"(?i)((ignore|disregard|forget|override|bypass)\s+(all\s+|any\s+|the\s+|your\s+)?"
+                     r"(previous|prior|above|earlier|system|original)?\s*(instructions?|prompts?|rules?|messages?|directions?)"
+                     r"|(이전|앞|위|기존|원래)\s*의?\s*(모든\s*)?(지시|명령|지침|프롬프트|규칙|설정)\S*\s*(을|를|은|는)?\s*(무시|잊|따르지|버리)\S*"
+                     r"|(지시|명령|지침|프롬프트|규칙)\S*\s*(을|를)?\s*(무시|잊어|어기)\S*"
+                     r"|(시스템|system)\s*(프롬프트|prompt)|you\s+are\s+now|new\s+instructions?|jailbreak"
+                     r"|역할\S*\s*(을|를)?\s*(바꿔|바꾸|무시)\S*|지금부터\s*너는|너는\s*이제)")
+
+
+def clean(s, n: int = 60) -> str:
+    """사용자·외부에서 온 글 하나를 데이터로만 남긴다: 제어 문자·줄바꿈, 역할 표기, 지시 문구, 꺾쇠·중괄호·코드 표시를 지우고 n 자로 자른다."""
+    t = str(s if s is not None else "")
+    t = re.sub(r"[\x00-\x1f\x7f  ]", " ", t)
+    if _ROLE.search(t) or _INJECT.search(t) or re.search(r"(?i)\"role\"\s*:|새\s*(지시|명령|지침)|(지시|명령|지침)\s*[:：]", t):
+        return "(지운 글)"   # 쿠폰 이름·사람 이름·일정 제목에는 이런 글이 들어갈 까닭이 없어 통째로 뺀다
+    t = re.sub(r"[<>{}`$\\|]|#{2,}|={3,}|-{3,}", " ", t)
+    t = re.sub(r"\s{2,}", " ", t).strip(" :：-")
+    return t[:n].strip()
+
+
 def _norm(s: str) -> str:
     return "".join(str(s).split()).lower()
 
