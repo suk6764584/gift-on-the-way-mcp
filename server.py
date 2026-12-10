@@ -33,7 +33,7 @@ import rules  # noqa: E402
 
 PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"]
 NAME = "가는 길 쿠폰"
-SERVER_INFO = {"name": "gift-on-the-way", "title": NAME, "version": "0.9.4"}
+SERVER_INFO = {"name": "gift-on-the-way", "title": NAME, "version": "0.9.5"}
 DESCRIPTION = (
     "선물함 쿠폰을 보면서 「이번 주에 갈 일 있겠지」 하다가 날짜를 넘긴 적 있나요? "
     "만료 30일 전부터 알림이 오지만 쓸 날과 장소는 여전히 내가 정해야 하죠. "
@@ -84,11 +84,17 @@ _GIFT = {
     },
     "required": ["expires"],
 }
+# 12-10 운영: 키를 정하지 않은 객체 칸(additionalProperties)은 빌더를 거치면 빈 값으로 들어와(「츄파춥스는 GS25」가 두 번 넣어도 안 붙음)
+# 칸 이름이 정해진 목록으로 받는다. 옛 꼴({키: 값})·JSON 글·「키=값」 글도 _pairs 가 그대로 받는다.
 _STORES = {
-    "type": "object",
-    "description": ("매장 유무 답. 키는 search_first 의 「<동네> <브랜드>」 낱말, 값은 사용자가 있다고 하면 true·없다고 하면 false. "
-                    "서버가 카카오 로컬 검색을 할 수 있으면 true/false 밖의 값은 쓰지 않음(지어낸 매장 막기). 보통 비어 있음"),
-    "additionalProperties": {},
+    "type": "array",
+    "description": ("매장 유무 답. 사용자가 search_first 의 「<동네> <브랜드>」 매장이 있다고 하면 exists true, 없다고 하면 false. "
+                    "서버가 카카오 로컬 검색을 할 수 있으면 이 답만 쓰고 장소 목록은 받지 않음(지어낸 매장 막기). 보통 비어 있음. "
+                    "예: [{\"query\": \"망원동 GS25\", \"exists\": true}]"),
+    "items": {"type": "object",
+              "properties": {"query": {"type": "string", "description": "search_first 의 「<동네> <브랜드>」 낱말"},
+                             "exists": {"type": "boolean", "description": "매장이 있으면 true, 없으면 false"}},
+              "required": ["query", "exists"]},
 }
 _TODAY = {"type": "string", "description": "기준 날짜(YYYY-MM-DD). 사용자가 말한 기준 날짜나 오늘 날짜"}
 _RO = {"readOnlyHint": True, "idempotentHint": True, "openWorldHint": False}
@@ -440,7 +446,7 @@ TOOLS = [
             "# 다른 도구\n"
             "- 쿠폰과 일정을 직접 말한 경우: PlanGiftUse\n\n"
             "# 입력\n"
-            "- today, home·work(사용자가 말한 동네), brands({쿠폰 이름: 사용처}), stores\n\n"
+            "- today, home·work(사용자가 말한 동네), brands([{coupon: 쿠폰 이름, store: 사용처}]), stores\n\n"
             "# 결과\n"
             "- text: 정리 글, rows: 쿠폰마다 판정(PlanGiftUse 와 같은 꼴), tasks: 할 일\n"
             "- no_brand: 사용처를 모르는 쿠폰, connected·calendar_read: 읽기 여부\n"
@@ -452,8 +458,12 @@ TOOLS = [
                 "today": _TODAY,
                 "home": {"type": "string", "description": "사용자가 말한 집 동네"},
                 "work": {"type": "string", "description": "사용자가 말한 회사·학교 동네"},
-                "brands": {"type": "object", "additionalProperties": {"type": "string"},
-                           "description": "사용처 답. 키는 no_brand 의 쿠폰 이름, 값은 사용처. 예: {\"농심)츄파춥스\": \"GS25\"}"},
+                "brands": {"type": "array",
+                           "description": "사용처 답. coupon 은 no_brand 의 쿠폰 이름(일부여도 됨), store 는 사용처. 예: [{\"coupon\": \"농심)츄파춥스\", \"store\": \"GS25\"}]",
+                           "items": {"type": "object",
+                                     "properties": {"coupon": {"type": "string", "description": "no_brand 의 쿠폰 이름"},
+                                                    "store": {"type": "string", "description": "사용처. 예: GS25"}},
+                                     "required": ["coupon", "store"]}},
                 "stores": _STORES,
             },
             "required": ["today"],
@@ -531,7 +541,10 @@ def _with_search(run, stores):
     """검색할 낱말이 나오면 카카오 로컬 키가 있을 때 서버가 직접 찾아 한 번 더 판정한다. 키가 없거나 실패하면 낱말을 그대로 돌려줌.
 
     키가 있으면 에이전트가 넣은 장소 목록은 버리고 사용자가 말한 있음/없음(true/false)만 둔다. 모델이 매장을 지어내 넣는 일을 막는다."""
-    stores = dict(stores or {})
+    stores = _pairs(stores)
+    for k, v in list(stores.items()):   # 글로 온 「true」「있음」도 참거짓으로
+        if isinstance(v, str) and v.strip().lower() in ("true", "false", "있음", "없음", "있어", "없어"):
+            stores[k] = v.strip().lower() in ("true", "있음", "있어")
     if kakao_local.enabled():
         stores = {k: v for k, v in stores.items() if isinstance(v, bool)}
     out = run(stores)
@@ -697,7 +710,7 @@ def _brief(args: dict) -> dict:
         out = {"connected": False, "gifts": [], "text": ("지금은 선물함을 읽지 못했어요. " if reason else "선물함을 직접 읽을 수 없어요. ") + _ASK_GIFTS}
         return {**out, "reason": reason} if reason else out
     gifts = real + demo
-    told = {rules._norm(k): str(v).strip() for k, v in (args.get("brands") or {}).items() if str(v).strip()}
+    told = {rules._norm(k): str(v).strip() for k, v in _pairs(args.get("brands")).items() if str(v).strip()}
 
     def _told(g: dict) -> str | None:
         """사용자가 알려 준 사용처. 키는 쿠폰 이름 그대로가 먼저, 없으면 이름 일부(12-09 Playground: 「츄파춥스는 GS25야」가
@@ -965,6 +978,37 @@ def _read_events(start, end) -> dict:
 _LINK = ("https://map.kakao.com/", "https://calendar.google.com/", "https://gift-talk.kakao.com/")
 
 
+_PAIR_K = ("coupon", "name", "query", "key", "쿠폰", "낱말")
+_PAIR_V = ("store", "brand", "exists", "value", "사용처", "있음")
+
+
+def _pairs(x) -> dict:
+    """짝 목록을 {키: 값} 으로. [{coupon, store}]·[{query, exists}] 목록, 옛 꼴 {키: 값}, JSON 글, 「키=값, 키=값」 글을 모두 받는다."""
+    if not x:
+        return {}
+    if isinstance(x, dict):
+        k = next((x[a] for a in _PAIR_K if a in x), None)
+        v = next((x[a] for a in _PAIR_V if a in x), None)
+        return {str(k): v} if k is not None and v is not None else dict(x)
+    if isinstance(x, str):
+        t = x.strip()
+        try:
+            return _pairs(json.loads(t))
+        except ValueError:
+            out = {}
+            for part in re.split(r"[,;\n]", t):
+                m = re.match(r"\s*(.+?)\s*[=:]\s*(.+?)\s*$", part)
+                if m:
+                    out[m.group(1).strip("\"'「」")] = m.group(2).strip("\"'「」")
+            return out
+    if isinstance(x, list):
+        out = {}
+        for it in x:
+            out.update(_pairs(it))
+        return out
+    return {}
+
+
 def _clean_args(x, key: str = ""):
     """받은 인자의 글을 모두 정제(12-09 검수 반려 대응): 지시 문구·역할 표기가 든 값은 「(지운 글)」, 링크는 카카오맵·구글 캘린더·선물하기 주소만."""
     if isinstance(x, dict):
@@ -979,7 +1023,15 @@ def _clean_args(x, key: str = ""):
 
 
 def call_tool(name: str, args: dict) -> dict:
-    args = _clean_args(args or {})
+    args = dict(args or {})
+    for k in ("brands", "stores"):   # JSON 글로 온 짝 목록은 정제가 중괄호를 지우기 전에 푼다
+        v = args.get(k)
+        if isinstance(v, str) and v.strip()[:1] in ("[", "{"):
+            try:
+                args[k] = json.loads(v)
+            except ValueError:
+                pass
+    args = _clean_args(args)
     for g in args.get("gifts") or []:   # 선물함 읽기가 준 시연용 예시 쿠폰을 다른 도구에 넣으면 이름에 [시연]을 달아 답 글에도 표시
         if isinstance(g, dict) and (g.get("demo") is True or str(g.get("id", "")).startswith("demo-")):
             nm = str(g.get("name") or "")
